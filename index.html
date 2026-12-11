@@ -7,7 +7,9 @@
 <title>Embakasi Garrison Comprehensive School Meal Management System — School Meal Ledger</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&family=Libre+Franklin:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<link rel="preconnect" href="https://script.google.com">
+<link rel="preconnect" href="https://script.googleusercontent.com">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js" defer></script>
 
 <!-- Embakasi Garrison Comprehensive School Favicon -->
 <link rel="icon" type="image/png" sizes="512x512"
@@ -540,8 +542,7 @@ function drawLearnerTable(){
   wrap.querySelectorAll('[data-act="delete"]').forEach(b=> b.onclick = async ()=>{
     const l=findLearner(b.dataset.id);
     if(!l || !confirm('Delete '+l.name+' (Admission '+l.adm+')?')) return;
-    STATE.learners=STATE.learners.filter(x=>x.id!==l.id);
-    await saveLearners();
+    if(!(await removeLearner(l))) return;
     toast('Learner deleted');
     drawLearnerTable();
   });
@@ -582,12 +583,7 @@ function openLearnerFormModal(learner){
       const klass = document.getElementById('fKlass').value.trim();
       const stream = document.getElementById('fStream').value.trim();
       if(!name || !adm){ toast('Name and admission number are required', true); return; }
-      if(isEdit){ Object.assign(learner, {name, adm, gender, klass, stream}); }
-      else {
-        if(STATE.learners.some(l=>String(l.adm).toLowerCase()===adm.toLowerCase())){ toast('That admission number is already registered', true); return; }
-        STATE.learners.push({ id: uid(), card_no: nextCardNumber(), adm, name, gender, klass, stream, balance: 0, created_at: todayISO() });
-      }
-      await saveLearners();
+      if(!(await saveOneLearner(isEdit ? learner : null, {name, adm, gender, klass, stream}))) return;
       closeModal();
       toast(isEdit?'Learner updated':'Learner registered and card issued');
       if(STATE.view==='learners') drawLearnerTable();
@@ -687,7 +683,7 @@ function openImportModal(){
           stream: String(pick(row,['stream']) || '').trim(),
           gender: String(pick(row,['gender','sex']) || '').trim(),
         })).filter(r=>r.adm && r.name);
-        const dupCount = parsedRows.filter(r=> STATE.learners.some(l=>String(l.adm).toLowerCase()===r.adm.toLowerCase())).length;
+        const haveAdm = learnerAdmSet(), dupCount = parsedRows.filter(r=> haveAdm.has(String(r.adm).trim().toLowerCase())).length;
         document.getElementById('importPreview').innerHTML = `
           <div class="panel" style="margin-top:12px;">
             <div style="font-size:13.5px;margin-bottom:8px;"><strong>${parsedRows.length}</strong> learners found in file ${dupCount? `· <span style="color:var(--rust);">${dupCount} already registered (will be skipped)</span>`:''}</div>
@@ -702,13 +698,8 @@ function openImportModal(){
       }});
     }
     document.getElementById('btnConfirmImport').onclick = async ()=>{
-      let added = 0;
-      for(const r of parsedRows){
-        if(STATE.learners.some(l=>String(l.adm).toLowerCase()===r.adm.toLowerCase())) continue;
-        STATE.learners.push({ id: uid(), card_no: nextCardNumber(), adm:r.adm, name:r.name, klass:r.klass, stream:r.stream, gender:r.gender, balance:0, created_at: todayISO() });
-        added++;
-      }
-      await saveLearners();
+      const added = await importLearners(parsedRows);
+      if(added === null) return;
       closeModal();
       toast(added+' learners imported and cards issued');
       if(STATE.view==='learners') drawLearnerTable();
@@ -1096,8 +1087,7 @@ function renderSettings(root){
     STATE.settings.school_name = document.getElementById('sSchool').value.trim() || 'School';
     STATE.settings.daily_rate = Number(document.getElementById('sRate').value)||80;
     STATE.settings.card_prefix = document.getElementById('sPrefix').value.trim().toUpperCase() || 'MC';
-    await saveSettings();
-    toast('Settings saved');
+    if((await saveSettings()) !== false) toast('Settings saved');
   };
 }
 </script>
@@ -1112,14 +1102,31 @@ const isAdmin = () => ROLE === 'admin';
 let lastBtn=null,lastT=0;
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('button.btn,button.login-btn');if(b){lastBtn=b;lastT=Date.now();}},true);
 (function(){const s=document.createElement('style');s.textContent='.is-loading{position:relative;pointer-events:none;color:transparent!important}.is-loading::after{content:"";position:absolute;left:50%;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border:2px solid rgba(22,48,41,.25);border-top-color:#163029;border-radius:50%;animation:spin .7s linear infinite}.btn-danger.is-loading::after{border-top-color:#B84C3E}';document.head.appendChild(s);})();
+const LONG = {bootstrap:1, admitMany:1, importPassList:1, progress:1, billLevy:1, saveLearners:1, registerApplicant:1};
+let _exp = false;
+function expired(){ if(_exp) return; _exp = true; toast('Your session has expired. Please log in again.', true); setTimeout(() => window.logoutUser(), 1500); }
 async function api(action, data, silent){
   const b = (!silent && lastBtn && Date.now()-lastT < 4000) ? lastBtn : null;
   if(b){ b._p=(b._p||0)+1; b.classList.add('is-loading'); }
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), LONG[action] ? 170000 : 60000);
   try{
-    const r = await fetch(API, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(Object.assign({action, token:TOKEN}, data||{}))});
-    const j = await r.json(); if(!j.ok) throw new Error(j.error); return j.data;
-  } finally { if(b){ lastT=Date.now(); if(--b._p<=0) b.classList.remove('is-loading'); } }
+    let r;
+    for(let t = 0; ; t++){
+      try{ r = await fetch(API, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(Object.assign({action, token:TOKEN}, data||{})), signal:ctl.signal}); break; }
+      catch(e){
+        if(e && e.name === 'AbortError') throw new Error('The server is taking too long to answer. Refresh the page and check whether your last change was saved before trying again.');
+        if(action === 'bootstrap' && t < 1){ await new Promise(z => setTimeout(z, 800)); continue; }   /* reads are safe to retry; saves never are */
+        throw new Error('No connection to the server. Check your internet and try again.');
+      }
+    }
+    let j; try{ j = await r.json(); }catch(e){ throw new Error('The server sent an unexpected reply. Please try again.'); }
+    if(!j.ok){ if(/Session expired/i.test(j.error || '') && action !== 'adminLogin' && action !== 'teacherLogin') expired(); throw new Error(j.error || 'The server returned an error.'); }
+    return j.data;
+  } finally { clearTimeout(tm); if(b){ lastT=Date.now(); if(--b._p<=0) b.classList.remove('is-loading'); } }
 }
+/* wake the Apps Script server as soon as the page opens (and keep it awake while the page is in use) so the first click is not slow */
+function warm(){ try{ fetch(API, {mode:'no-cors', cache:'no-store'}).catch(() => {}); }catch(e){} }
+warm(); setInterval(() => { if(!document.hidden && TOKEN) warm(); }, 240000);
 const guard = fn => async (...a) => { try { return await fn(...a); } catch(e){ toast(e.message, true); } };
 
 /* ---------- fee helpers (Mon-Fri only, minus holidays; rate in effect on each day) ---------- */
@@ -1132,38 +1139,94 @@ function schoolDays(s, e, hol){
 const fee = list => list.reduce((a,d) => a + rateOn(d), 0);
 function currentTerm(){ const t = todayISO(); return D.terms.find(x => x.start <= t && t <= x.end) || D.terms[D.terms.length-1]; }
 
-/* ---------- sync server -> existing STATE ---------- */
-let _flat=null, _ct=null;
+/* ---------- data: ONE bootstrap call fills everything; every save patches the local copy (no full reloads) ---------- */
+let _flat = null, _ct = null, LM = new Map();
+const spentMemo = new Map();
 const _atf = allTxnsFlat; window.allTxnsFlat = () => _flat || (_flat = _atf());
+window.findLearner = id => LM.get(id);                 /* O(1) lookup, includes exited learners */
+function saveCache(){ clearTimeout(_ct); _ct = setTimeout(() => { try{ sessionStorage.setItem('emb_cache', JSON.stringify(D)); }catch(e){ try{ sessionStorage.removeItem('emb_cache'); }catch(_){} } }, 2500); }
+function loadFin(){ if(isAdmin() && D.fin){ FX.a = D.fin.a || []; FX.f = D.fin.f || []; FX.b = D.fin.b || []; FX.pg = D.fin.pg || []; FX.s = D.fin.s || FX.s; } }
 function applyData(){
-  _flat = null;
-  const paid = {}; D.payments.forEach(p => { if(p.status !== 'Rejected') paid[p.learner_id] = (paid[p.learner_id]||0) + Number(p.amount); });
-  STATE.learners = D.learners.map(l => Object.assign({}, l, {balance:paid[l.id]||0}));
+  _flat = null; _fp = null; spentMemo.clear();
+  const paid = {}; D.payments.forEach(p => { if(p.status !== 'Rejected') paid[p.learner_id] = (paid[p.learner_id] || 0) + Number(p.amount); });
+  const act = [], ex = [];
+  D.learners.forEach(l => { const o = Object.assign({}, l, {balance:paid[l.id] || 0}); (l.status === 'Completed' ? ex : act).push(o); });
+  STATE.learners = act; FX.exited = ex;
+  LM = new Map(); act.forEach(l => LM.set(l.id, l)); ex.forEach(l => LM.set(l.id, l));
   STATE.txnCache = {};
   D.payments.forEach(p => { const m = String(p.date).slice(0,7); (STATE.txnCache[m] = STATE.txnCache[m] || []).push(p); });
   STATE.txnMonths = Object.keys(STATE.txnCache).sort();
   STATE.settings.daily_rate = rateOn(todayISO());
-  if(D.settings.school_name) STATE.settings.school_name = D.settings.school_name;
-  document.getElementById('sidebarFoot').textContent = STATE.learners.length.toLocaleString() + ' learners · ' + (isAdmin() ? 'Admin' : D.name);
-  clearTimeout(_ct); _ct = setTimeout(() => { try{ sessionStorage.setItem('emb_cache', JSON.stringify(D)); }catch(e){} }, 400);
+  if(D.settings && D.settings.school_name) STATE.settings.school_name = D.settings.school_name;
+  document.getElementById('sidebarFoot').textContent = act.length.toLocaleString() + ' learners · ' + (isAdmin() ? 'Admin' : D.name);
+  ixReset(); saveCache();
 }
-async function sync(silent){ D = await api('bootstrap', null, silent); applyData(); }
+async function sync(silent){ D = await api('bootstrap', null, silent); loadFin(); applyData(); }
 
-/* ---------- persistence overrides ---------- */
+/* ---------- learners: only the rows that changed are sent ---------- */
 window.storeSet = async () => true;
-window.saveLearners = async () => {
-  if(!isAdmin()) return;
-  try{
-    await api('saveLearners', {learners:STATE.learners});
-    D.learners = STATE.learners.map(l => { const o = Object.assign({}, l); delete o.balance; return o; });
-    applyData();
-  }catch(e){ toast(e.message, true); sync(true).catch(()=>{}); }
+const L8 = ['id','card_no','adm','name','klass','stream','gender','status'];
+const pick8 = l => { const o = {}; L8.forEach(k => { o[k] = l[k] === undefined || l[k] === null ? '' : l[k]; }); if(!o.status) o.status = 'Active'; return o; };
+function putLearners(list){
+  const ix = new Map(); D.learners.forEach((l, i) => ix.set(l.id, i));
+  list.forEach(l => { const o = pick8(l), i = ix.get(o.id); if(i === undefined){ ix.set(o.id, D.learners.length); D.learners.push(o); } else D.learners[i] = o; });
+}
+const admKey = v => String(v == null ? '' : v).trim().toLowerCase();
+function admSet(skipId){ const s = new Set(); D.learners.forEach(l => { if(l.id !== skipId && String(l.status || 'Active') === 'Active') s.add(admKey(l.adm)); }); return s; }
+window.learnerAdmSet = () => admSet();
+/* card numbers never go backwards, even after the newest learner is deleted */
+function maxCard(){ let m = 0; D.learners.forEach(l => { const x = String(l.card_no || '').match(/(\d+)$/); if(x) m = Math.max(m, +x[1]); }); try{ m = Math.max(m, +(localStorage.getItem('emb_maxcard') || 0)); }catch(e){} return m; }
+function noteCard(n){ try{ if(n > +(localStorage.getItem('emb_maxcard') || 0)) localStorage.setItem('emb_maxcard', String(n)); }catch(e){} }
+window.nextCardNumber = () => (STATE.settings.card_prefix || 'MC') + '-' + String(maxCard() + 1).padStart(6, '0');
+window.saveOneLearner = async (cur, f) => {
+  if(admSet(cur && cur.id).has(admKey(f.adm))){ toast(cur ? 'Another learner already has that admission number' : 'That admission number is already registered', true); return false; }
+  const next = cur ? pick8(Object.assign({}, cur, f)) : pick8(Object.assign({id:uid(), card_no:nextCardNumber(), status:'Active'}, f));
+  try{ await api('saveLearners', {upsert:[next]}); }catch(e){ toast(e.message, true); return false; }
+  const x = String(next.card_no).match(/(\d+)$/); if(x) noteCard(+x[1]);
+  putLearners([next]); applyData(); return true;
 };
-window.saveSettings = async () => { if(isAdmin()) await guard(async () => { await api('setSettings', {school_name:STATE.settings.school_name}); if(Number(STATE.settings.daily_rate) !== rateOn(todayISO())) await api('setRate', {rate:STATE.settings.daily_rate, effective_from:todayISO()}); await sync(); })(); };
+window.removeLearner = async l => {
+  try{ await api('saveLearners', {remove:[l.id]}); }catch(e){ toast(e.message, true); return false; }
+  D.learners = D.learners.filter(x => x.id !== l.id);
+  D.payments = D.payments.filter(p => p.learner_id !== l.id);
+  const pids = new Set(D.payments.map(p => p.id)); D.corrections = D.corrections.filter(c => pids.has(c.payment_id));
+  applyData(); return true;
+};
+/* import any number of learners with ONE save */
+window.importLearners = async rows => {
+  const have = admSet(), pfx = STATE.settings.card_prefix || 'MC', out = []; let n = maxCard();
+  rows.forEach(r => { const k = admKey(r.adm); if(!k || have.has(k)) return; have.add(k); out.push(pick8({id:uid(), card_no:pfx + '-' + String(++n).padStart(6, '0'), adm:r.adm, name:r.name, klass:r.klass, stream:r.stream, gender:r.gender, status:'Active'})); });
+  if(!out.length) return 0;
+  try{ await api('saveLearners', {upsert:out}); }catch(e){ toast(e.message, true); return null; }
+  noteCard(n); putLearners(out); applyData(); return out.length;
+};
+
+/* ---------- settings: one call ---------- */
+window.saveSettings = async () => {
+  if(!isAdmin()) return false;
+  try{
+    const o = {school_name:STATE.settings.school_name}, rate = Number(STATE.settings.daily_rate);
+    if(rate && rate !== rateOn(todayISO())){ o.rate = rate; o.effective_from = todayISO(); }
+    const r = await api('setSettings', o);
+    if(r && r.settings) D.settings = r.settings;
+    if(r && r.rates) D.rates = r.rates;
+    applyData(); return true;
+  }catch(e){ toast(e.message, true); return false; }
+};
+
+/* ---------- lunch payment: evidence photos are shrunk on the phone before upload (a 5 MB photo becomes ~200 KB) ---------- */
+function packImage(f){
+  const raw = () => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res({name:f.name, mime:f.type, b64:r.result.split(',')[1]}); r.onerror = () => rej(new Error('Could not read the image.')); r.readAsDataURL(f); });
+  if(!/^image\/(jpe?g|png|webp)$/i.test(f.type) || f.size < 250000) return raw();
+  return new Promise(res => {
+    const img = new Image(), u = URL.createObjectURL(f);
+    img.onload = () => { try{ const k = Math.min(1, 1400 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); const d = c.toDataURL('image/jpeg', .72); URL.revokeObjectURL(u); res({name:f.name.replace(/\.\w+$/, '') + '.jpg', mime:'image/jpeg', b64:d.split(',')[1]}); }catch(e){ raw().then(res); } };
+    img.onerror = () => raw().then(res); img.src = u;
+  });
+}
 window.creditWallet = async (l, amount, ref, date, method, note) => {
   const f = document.getElementById('mEvid') && document.getElementById('mEvid').files[0];
-  let evidence = null;
-  if(f) evidence = await new Promise(res => { const r = new FileReader(); r.onload = () => res({name:f.name, mime:f.type, b64:r.result.split(',')[1]}); r.readAsDataURL(f); });
+  const evidence = f ? await packImage(f) : null;
   const r = await api('addPayment', {learner_id:l.id, amount, ref, date, method, note, evidence});
   D.payments.push(r.payment); applyData();
 };
@@ -1196,11 +1259,11 @@ function renderFees(root){
     if(p==='custom'){ document.getElementById('fDays').style.display=''; due = (+val('fDays')||0) * rate; label = val('fDays')+' chosen days at current rate'; }
     document.getElementById('fInfo').textContent = label + ' · due per learner ' + fmtMoney(due) + '. "Days covered" uses the current daily rate; past payments are never changed.';
     const q = val('fQ').toLowerCase();
-    const list = STATE.learners.filter(l => !q || l.name.toLowerCase().includes(q) || String(l.adm).toLowerCase().includes(q)).slice(0,300);
+    const all = STATE.learners.filter(l => !q || l.name.toLowerCase().includes(q) || String(l.adm).toLowerCase().includes(q)), list = all.slice(0,150);
     document.getElementById('fTbl').innerHTML = tbl(['Learner','Class','Due','Paid','Remaining','Days covered'], list.map(l => { const rem = Math.max(0, due - l.balance);
-      return [escapeHtml(l.name), escapeHtml(l.klass||''), fmtMoney(due), fmtMoney(l.balance), '<span class="'+(rem?'balance-low':'balance-ok')+'">'+fmtMoney(rem)+'</span>', daysCov(l.balance,rate)]; }));
+      return [escapeHtml(l.name), escapeHtml(l.klass||''), fmtMoney(due), fmtMoney(l.balance), '<span class="'+(rem?'balance-low':'balance-ok')+'">'+fmtMoney(rem)+'</span>', daysCov(l.balance,rate)]; })) + (all.length > list.length ? '<div class="helptext" style="padding:8px 2px">Showing the first 150 of ' + all.length + '. Search to narrow down.</div>' : '');
   };
-  root.querySelectorAll('select,input').forEach(e => e.oninput = draw); draw();
+  let ft; root.querySelectorAll('select,input').forEach(e => e.oninput = () => { if(e.id === 'fQ'){ clearTimeout(ft); ft = setTimeout(draw, 160); } else draw(); }); draw();
 }
 
 function renderCorrections(root){
@@ -1233,20 +1296,51 @@ function renderCorrections(root){
   });
 }
 
+const tOn = t => { const a = String(t.active).toLowerCase(); return a !== 'false' && a !== 'no'; };
 function renderTeachers(root){
-  root.innerHTML = '<div class="panel"><div class="panel-head"><h3>Teachers</h3><button class="btn btn-primary btn-sm" id="tAdd">+ Add teacher</button></div><div id="tTbl"></div></div>';
-  document.getElementById('tTbl').innerHTML = tbl(['Name','Phone','Email','Classes','Active',''], D.teachers.map(t => [escapeHtml(t.name), escapeHtml(t.phone), escapeHtml(t.email), escapeHtml(t.classes), escapeHtml(t.active),
-    '<button class="btn btn-ghost btn-sm" data-e="'+t.id+'">Edit</button> <button class="btn btn-danger btn-sm" data-d="'+t.id+'">Deactivate</button>']));
-  const form = t => openModal('<h3>' + (t ? 'Edit' : 'Add') + ' teacher</h3><div class="field"><label>Full name</label><input type="text" id="tN" value="' + escapeHtml(t?t.name:'') + '"></div>' +
-    '<div class="field-row"><div class="field"><label>Phone</label><input type="text" id="tP" value="' + escapeHtml(t?t.phone:'') + '"></div><div class="field"><label>Email (receives codes)</label><input type="text" id="tE" value="' + escapeHtml(t?t.email:'') + '"></div></div>' +
-    '<div class="field"><label>Assigned classes (comma separated, as in learner records)</label><input type="text" id="tC" value="' + escapeHtml(t?t.classes:'') + '"></div>' +
-    '<div class="modal-actions"><button class="btn btn-ghost" id="tNo">Cancel</button><button class="btn btn-primary" id="tGo">Save</button></div>', () => {
-      document.getElementById('tNo').onclick = closeModal;
-      document.getElementById('tGo').onclick = guard(async () => { await api('saveTeacher', {teacher:{id:t&&t.id, name:val('tN'), phone:val('tP'), email:val('tE'), classes:val('tC')}}); closeModal(); await sync(); renderTeachers(root); toast('Teacher saved'); });
+  const T = D.teachers || [];
+  root.innerHTML = '<div class="panel"><div class="panel-head"><h3>Teachers</h3><button class="btn btn-primary btn-sm" id="tAdd">+ Register teacher</button></div>' +
+    '<div class="helptext" style="margin-bottom:10px">Register each teacher, assign their class(es) and set their PIN. Teachers log in with their phone number and PIN. PINs are stored scrambled, so they cannot be read back later &mdash; use Edit to set a new one.</div><div id="tTbl"></div></div>';
+  $('tTbl').innerHTML = tbl(['Name', 'Phone', 'Classes', 'PIN', 'Status', ''], T.map(t => [escapeHtml(t.name), escapeHtml(t.phone), escapeHtml(t.classes),
+    t.has_pin ? '<span class="tag">PIN set</span>' : '<span class="tag warn">No PIN yet</span>', tOn(t) ? '<span class="tag">Active</span>' : '<span class="tag warn">Deactivated</span>',
+    '<button class="btn btn-ghost btn-sm" data-e="' + t.id + '">Edit</button> ' + (tOn(t) ? '<button class="btn btn-danger btn-sm" data-d="' + t.id + '">Deactivate</button>' : '')]));
+  const classes = Array.from(new Set(STATE.learners.map(l => String(l.klass || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, undefined, {numeric:true}));
+  const form = t => openModal('<h3>' + (t ? 'Edit teacher' : 'Register teacher') + '</h3>' +
+    '<div class="field"><label>Full name</label><input type="text" id="tN" value="' + escapeHtml(t ? t.name : '') + '"></div>' +
+    '<div class="field"><label>Phone number (used to log in)</label><input type="tel" id="tP" placeholder="07XXXXXXXX" value="' + escapeHtml(t ? t.phone : '') + '"></div>' +
+    '<div class="field"><label>Assigned class(es), comma separated</label><input type="text" id="tC" value="' + escapeHtml(t ? t.classes : '') + '"><div id="tChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">' +
+      classes.map(c => '<button type="button" class="btn btn-ghost btn-sm" data-c="' + escapeHtml(c) + '">' + escapeHtml(c) + '</button>').join('') + '</div><div class="helptext">Tap a class to add or remove it. It must match the class written in the learner records.</div></div>' +
+    '<div class="field"><label>' + (t ? 'New PIN (leave empty to keep the current PIN)' : 'PIN (4 to 8 digits)') + '</label><div style="display:flex;gap:8px"><input type="text" inputmode="numeric" maxlength="8" id="tPin" autocomplete="off" style="flex:1"><button type="button" class="btn btn-ghost btn-sm" id="tGen">Generate</button></div></div>' +
+    '<div class="fx-msg bad" id="tErr" style="display:none"></div>' +
+    '<div class="modal-actions"><button class="btn btn-ghost" id="tNo">Cancel</button><button class="btn btn-primary" id="tGo">' + (t ? 'Save changes' : 'Register teacher') + '</button></div>', () => {
+      const split = () => $('tC').value.split(',').map(x => x.trim()).filter(Boolean);
+      const paint = () => { const cur = split().map(x => x.toLowerCase()); document.querySelectorAll('#tChips [data-c]').forEach(b => b.classList.toggle('btn-primary', cur.indexOf(b.dataset.c.toLowerCase()) > -1)); };
+      document.querySelectorAll('#tChips [data-c]').forEach(b => b.onclick = () => { const cur = split(), i = cur.findIndex(x => x.toLowerCase() === b.dataset.c.toLowerCase()); if(i > -1) cur.splice(i, 1); else cur.push(b.dataset.c); $('tC').value = cur.join(', '); paint(); });
+      $('tC').oninput = paint; paint();
+      $('tGen').onclick = () => { const a = new Uint32Array(1); crypto.getRandomValues(a); $('tPin').value = String(1000 + a[0] % 9000); };
+      $('tNo').onclick = closeModal;
+      const bad = m => { const e = $('tErr'); e.textContent = m; e.style.display = 'block'; };
+      $('tGo').onclick = async () => {
+        const name = $('tN').value.trim(), phone = $('tP').value.trim(), cls = split().join(', '), pin = $('tPin').value.trim(); $('tErr').style.display = 'none';
+        if(!name) return bad('Enter the teacher\'s full name.');
+        if(phone.replace(/\D/g, '').length < 9) return bad('Enter a valid phone number.');
+        if(!cls) return bad('Assign at least one class.');
+        if(pin && !/^\d{4,8}$/.test(pin)) return bad('The PIN must be 4 to 8 digits.');
+        if(!t && !pin) return bad('Set a PIN for the new teacher (4 to 8 digits).');
+        $('tGo').disabled = true;
+        try{
+          const r = await api('saveTeacher', {teacher:{id:t && t.id, name, phone, classes:cls, pin}}, true);
+          D.teachers = r.teachers; saveCache(); closeModal(); renderTeachers(root);
+          if(pin) openModal('<div class="fx-center">' + tick('#2e7d4f') + '<h3 style="margin-top:8px">Teacher saved</h3><p><b>' + escapeHtml(name) + '</b> can now log in with:</p>' +
+            '<div class="stat-card" style="text-align:left"><div class="label">Phone</div><div class="value" style="font-size:20px">' + escapeHtml(phone) + '</div><div class="label" style="margin-top:8px">PIN</div><div class="value" style="font-size:26px;letter-spacing:4px">' + escapeHtml(pin) + '</div></div>' +
+            '<div class="helptext" style="margin-top:10px">Give the teacher this PIN now. For security it cannot be viewed again; use Edit to set a new one.</div></div><div class="modal-actions" style="justify-content:center"><button class="btn btn-primary" id="tOk">Done</button></div>', () => { $('tOk').onclick = closeModal; });
+          else toast('Teacher saved');
+        }catch(e){ $('tGo').disabled = false; bad(errMsg(e)); }
+      };
     });
-  document.getElementById('tAdd').onclick = () => form(null);
-  root.querySelectorAll('[data-e]').forEach(b => b.onclick = () => form(D.teachers.find(x => x.id === b.dataset.e)));
-  root.querySelectorAll('[data-d]').forEach(b => b.onclick = guard(async () => { if(!confirm('Deactivate this teacher?')) return; await api('deleteTeacher', {id:b.dataset.d}); await sync(); renderTeachers(root); }));
+  $('tAdd').onclick = () => form(null);
+  root.querySelectorAll('[data-e]').forEach(b => b.onclick = () => form(T.find(x => x.id === b.dataset.e)));
+  root.querySelectorAll('[data-d]').forEach(b => b.onclick = guard(async () => { if(!confirm('Deactivate this teacher? They will no longer be able to log in.')) return; const r = await api('deleteTeacher', {id:b.dataset.d}); D.teachers = r.teachers; saveCache(); renderTeachers(root); toast('Teacher deactivated'); }));
 }
 
 function renderRates(root){
@@ -1254,21 +1348,17 @@ function renderRates(root){
     '<div class="helptext" style="margin-bottom:10px"><b>Price guide:</b> 1 day = ' + fmtMoney(rateOn(todayISO())) + ' &middot; 1 week (5 days) = ' + fmtMoney(DPW*rateOn(todayISO())) + ' &middot; 1 month (20 days) = ' + fmtMoney(DPM*rateOn(todayISO())) + '</div>' + '<div class="field-row"><div class="field"><label>New rate (KSh)</label><input type="number" id="rR"></div><div class="field"><label>Effective from</label><input type="date" id="rD" value="' + todayISO() + '"></div></div>' +
     '<button class="btn btn-primary btn-sm" id="rSave">Set rate</button><div class="helptext">Fees are priced per school day at the rate in force on that day, so earlier payments are never altered.</div>' +
     '<div style="margin-top:12px">' + tbl(['Effective from','Rate'], D.rates.slice().reverse().map(r => [fmtDate(r.effective_from), fmtMoney(r.rate)])) + '</div></div>' +
-    '<div class="panel"><div class="panel-head"><h3>Add term</h3></div><div class="field-row"><div class="field"><label>Year</label><input type="text" id="mY" value="2026"></div><div class="field"><label>Term name</label><input type="text" id="mN" placeholder="Term 3"></div></div>' +
+    '<div class="panel"><div class="panel-head"><h3>Add term</h3></div><div class="field-row"><div class="field"><label>Year</label><input type="text" id="mY" value="' + escapeHtml(String((FX.s && FX.s.academic_year) || new Date().getFullYear())) + '"></div><div class="field"><label>Term name</label><input type="text" id="mN" placeholder="Term 3"></div></div>' +
     '<div class="field-row"><div class="field"><label>Start</label><input type="date" id="mS"></div><div class="field"><label>End</label><input type="date" id="mE"></div></div>' +
     '<div class="field"><label>Holidays / closed days (YYYY-MM-DD, comma separated)</label><input type="text" id="mH"></div><button class="btn btn-primary btn-sm" id="mSave">Add term</button>' +
     '<div style="margin-top:12px">' + tbl(['Term','Start','End','School days'], D.terms.map(t => [escapeHtml(t.name+' '+t.year), fmtDate(t.start), fmtDate(t.end), schoolDays(t.start, t.end, t.holidays).length])) + '</div></div></div>';
-  document.getElementById('rSave').onclick = guard(async () => { await api('setRate', {rate:val('rR'), effective_from:val('rD')}); await sync(); renderRates(root); toast('Rate updated'); });
-  document.getElementById('mSave').onclick = guard(async () => { if(!val('mS') || !val('mE')) throw new Error('Enter start and end dates'); await api('saveTerm', {term:{year:val('mY'), name:val('mN'), start:val('mS'), end:val('mE'), holidays:val('mH')}}); await sync(); renderRates(root); toast('Term added'); });
-}
-
-function renderAudit(root){
-  root.innerHTML = '<div class="panel"><div class="panel-head"><h3>Audit log</h3><span class="tag">Latest 300</span></div>' + tbl(['Time','User','Action','Details'], D.audit.map(a => [escapeHtml(String(a.time).replace('T',' ').slice(0,16)), escapeHtml(a.user), '<span class="tag">'+escapeHtml(a.action)+'</span>', '<span class="helptext">'+escapeHtml(String(a.details).slice(0,160))+'</span>'])) + '</div>';
+  document.getElementById('rSave').onclick = guard(async () => { const r = await api('setRate', {rate:val('rR'), effective_from:val('rD')}); D.rates = r.rates; applyData(); renderRates(root); toast('Rate updated'); });
+  document.getElementById('mSave').onclick = guard(async () => { if(!val('mS') || !val('mE')) throw new Error('Enter start and end dates'); const r = await api('saveTerm', {term:{year:val('mY'), name:val('mN'), start:val('mS'), end:val('mE'), holidays:val('mH')}}); D.terms = r.terms; applyData(); renderRates(root); toast('Term added'); });
 }
 
 /* ---------- navigation ---------- */
-const EXT = {fees:renderFees, corrections:renderCorrections, teachers:renderTeachers, rates:renderRates, audit:renderAudit};
-Object.assign(VIEW_TITLES, {fees:['Fees','Due, paid, remaining and meal days covered'], corrections:['Payments & Corrections','Verify payments and manage correction requests'], teachers:['Teachers','Accounts and assigned classes'], rates:['Rates & Terms','Meal price and school calendar'], audit:['Audit Log','Every change, recorded']});
+const EXT = {fees:renderFees, corrections:renderCorrections, teachers:renderTeachers, rates:renderRates};
+Object.assign(VIEW_TITLES, {fees:['Fees','Due, paid, remaining and meal days covered'], corrections:['Payments & Corrections','Verify payments and manage correction requests'], teachers:['Teachers','Accounts and assigned classes'], rates:['Rates & Terms','Meal price and school calendar']});
 const _setView = setView;
 window.setView = function(v){
   if(!EXT[v]) { _setView(v); } else {
@@ -1283,20 +1373,15 @@ const _drawLT = drawLearnerTable;
 window.drawLearnerTable = () => { _drawLT(); if(!isAdmin()) document.querySelectorAll('[data-act="edit"],[data-act="delete"]').forEach(e => e.remove()); };
 window.logoutUser = () => { sessionStorage.removeItem('emb_tok'); sessionStorage.removeItem('emb_role'); sessionStorage.removeItem('emb_cache'); location.reload(); };
 
-function buildNav(){
-  const keep = NAV_ITEMS.filter(i => ['dashboard','learners','payments','reports','cards'].includes(i.id));
-  NAV_ITEMS.length = 0; keep.forEach(i => NAV_ITEMS.push(i));
-  NAV_ITEMS.push({id:'fees', label:'Fees', icon:'&#8362;'}, {id:'corrections', label:'Corrections', icon:'&#9998;'});
-  if(isAdmin()) NAV_ITEMS.push({id:'teachers', label:'Teachers', icon:'&#9786;'}, {id:'rates', label:'Rates & Terms', icon:'&#9201;'}, {id:'audit', label:'Audit Log', icon:'&#9776;'}, {id:'backup', label:'Backup & Recovery', icon:'&#9729;'}, {id:'settings', label:'Settings', icon:'&#9881;'});
-}
 async function enter(fromCache){
   let cached = null;
-  if(fromCache){ try{ cached = JSON.parse(sessionStorage.getItem('emb_cache')); }catch(e){} }
-  if(cached){ D = cached; applyData(); buildNav(); document.getElementById('loginScreen').classList.add('hidden'); }
+  if(fromCache){ try{ cached = JSON.parse(sessionStorage.getItem('emb_cache')); }catch(e){} if(cached && !cached.learners) cached = null; }
+  if(cached){ D = cached; loadFin(); applyData(); buildNav(); document.getElementById('loginScreen').classList.add('hidden'); }
   else { buildNav(); renderNav(); document.getElementById('loginScreen').classList.add('hidden'); document.getElementById('viewRoot').innerHTML = skeleton();
     try{ await sync(); }catch(e){ document.getElementById('loginScreen').classList.remove('hidden'); throw e; } }
   setView('dashboard');
-  if(cached) sync(true).then(() => { if(STATE.view === 'dashboard' && !document.getElementById('modalRoot').innerHTML) setView('dashboard'); }).catch(e => { if(/Session expired/.test(e.message)) logoutUser(); });
+  /* page opened instantly from the saved copy; refresh quietly in the background and redraw the current page if the person is not busy */
+  if(cached) sync(true).then(() => { const a = document.activeElement, typing = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); if(!document.getElementById('modalRoot').innerHTML && !typing) setView(STATE.view); }).catch(e => { if(/Session expired/.test(e.message)) logoutUser(); });
 }
 
 /* ---------- login UI ---------- */
@@ -1305,32 +1390,33 @@ document.addEventListener('DOMContentLoaded', () => {
   box.innerHTML = logo + '<h2>EMBAKASI</h2><p>Garrison Comprehensive School · Meal Management System</p>' +
     '<div class="tabs" style="justify-content:center"><button id="tbT" class="active" style="color:#fff">Teacher</button><button id="tbA" style="color:#9fb8af">Admin</button></div>' +
     '<div class="login-error" id="lErr"></div>' +
-    '<div id="pT"><div class="login-field"><label>Registered phone number</label><input type="text" id="lPh" placeholder="07XXXXXXXX"></div><div class="login-field"><label>Assigned grade / class</label><input type="text" id="lGr" placeholder="e.g. 7B"></div>' +
-    '<div class="login-field" id="lCodeW" style="display:none"><label>Access code (check your email)</label><input type="text" id="lCode" placeholder="6-digit code"></div></div>' +
-    '<div id="pA" style="display:none"><div class="login-field"><label>Username</label><input type="text" id="lU"></div><div class="login-field"><label>Password</label><input type="password" id="lP"></div></div>' +
-    '<button class="login-btn" id="lBtn">SEND ACCESS CODE</button>';
-  let mode = 'teacher', stage = 0;
+    '<div id="pT"><div class="login-field"><label>Registered phone number</label><input type="tel" id="lPh" placeholder="07XXXXXXXX" autocomplete="username"></div>' +
+    '<div class="login-field"><label>PIN</label><input type="password" id="lPin" inputmode="numeric" maxlength="8" placeholder="Your PIN" autocomplete="current-password"></div></div>' +
+    '<div id="pA" style="display:none"><div class="login-field"><label>Username</label><input type="text" id="lU" autocomplete="username"></div><div class="login-field"><label>Password</label><input type="password" id="lP" autocomplete="current-password"></div></div>' +
+    '<button class="login-btn" id="lBtn">LOGIN</button>';
+  let mode = 'teacher';
   const err = m => { const e = document.getElementById('lErr'); e.textContent = m; e.classList.add('show'); };
   const btn = document.getElementById('lBtn');
-  const tab = m => { mode = m; stage = 0; document.getElementById('pT').style.display = m==='teacher' ? '' : 'none'; document.getElementById('pA').style.display = m==='admin' ? '' : 'none';
-    document.getElementById('lCodeW').style.display = 'none'; document.getElementById('lErr').classList.remove('show'); btn.textContent = m==='admin' ? 'LOGIN' : 'SEND ACCESS CODE';
-    document.getElementById('tbT').className = m==='teacher' ? 'active' : ''; document.getElementById('tbA').className = m==='admin' ? 'active' : ''; };
+  const tab = m => { mode = m; document.getElementById('pT').style.display = m === 'teacher' ? '' : 'none'; document.getElementById('pA').style.display = m === 'admin' ? '' : 'none';
+    document.getElementById('lErr').classList.remove('show');
+    document.getElementById('tbT').className = m === 'teacher' ? 'active' : ''; document.getElementById('tbA').className = m === 'admin' ? 'active' : ''; };
   document.getElementById('tbT').onclick = () => tab('teacher'); document.getElementById('tbA').onclick = () => tab('admin');
   btn.onclick = async () => {
     btn.disabled = true; document.getElementById('lErr').classList.remove('show');
     try {
-      if(API.indexOf('PASTE_') === 0) throw new Error('Web App URL not set in portal-extension.js');
-      if(mode === 'admin'){ const r = await api('adminLogin', {user:val('lU').trim(), pass:val('lP')}); TOKEN = r.token; ROLE = 'admin'; }
-      else if(stage === 0){ const r = await api('requestCode', {phone:val('lPh'), grade:val('lGr')}); stage = 1; document.getElementById('lCodeW').style.display = ''; btn.textContent = 'VERIFY & LOGIN'; err('Code sent to ' + r.hint); btn.disabled = false; return; }
-      else { const r = await api('verifyCode', {phone:val('lPh'), code:val('lCode')}); TOKEN = r.token; ROLE = 'teacher'; }
+      if(API.indexOf('PASTE_') === 0) throw new Error('Web App URL not set');
+      const r = mode === 'admin' ? await api('adminLogin', {user:val('lU').trim(), pass:val('lP')}) : await api('teacherLogin', {phone:val('lPh').trim(), pin:val('lPin').trim()});
+      TOKEN = r.token; ROLE = r.role; _exp = false;
       sessionStorage.removeItem('emb_cache'); sessionStorage.setItem('emb_tok', TOKEN); sessionStorage.setItem('emb_role', ROLE);
       await enter(false);
     } catch(e){ err(e.message); }
     btn.disabled = false;
   };
+  box.addEventListener('keydown', e => { if(e.key === 'Enter' && !btn.disabled) btn.click(); });
   if(TOKEN) enter(true).catch(() => { sessionStorage.removeItem('emb_tok'); });
 });
-/* ===================== FEATURES PACK: reports, backup, alerts, graphics ===================== */
+
+/* ===================== FEATURES PACK: reports, alerts, graphics ===================== */
 /* >>> LOGO: change this one line to point at your school logo (e.g. 'images/logo.png' or a full URL). <<< */
 const LOGO_URL = 'logo.jpeg';
 
@@ -1493,17 +1579,8 @@ document.addEventListener('DOMContentLoaded', () => {
   [['#4C7A6B', 170, '6%', '10%', 0], ['#E8A93D', 110, '80%', '14%', 2], ['#2E5C50', 240, '72%', '68%', 4], ['#E8A93D', 80, '12%', '76%', 1]].forEach(s => { const d = document.createElement('div'); d.className = 'fl'; d.style.cssText = 'background:' + s[0] + ';width:' + s[1] + 'px;height:' + s[1] + 'px;left:' + s[2] + ';top:' + s[3] + ';animation-delay:' + s[4] + 's'; ls.prepend(d); });
   document.querySelectorAll('.login-logo img').forEach(i => i.src = LOGO_URL);
   const st = document.querySelector('.brand .stamp'); if(st) st.innerHTML = '<img src="' + LOGO_URL + '" alt="" onerror="this.parentNode.textContent=\'EG\'">';
-  const pw = $('lP'); if(pw){ const w = document.createElement('div'); w.className = 'pw'; pw.parentNode.insertBefore(w, pw); w.appendChild(pw); const b = document.createElement('button'); b.type = 'button'; b.textContent = 'SHOW'; b.onclick = () => { const s = pw.type === 'password'; pw.type = s ? 'text' : 'password'; b.textContent = s ? 'HIDE' : 'SHOW'; }; w.appendChild(b); }
+  ['lP', 'lPin'].forEach(id => { const pw = $(id); if(!pw) return; const w = document.createElement('div'); w.className = 'pw'; pw.parentNode.insertBefore(w, pw); w.appendChild(pw); const b = document.createElement('button'); b.type = 'button'; b.textContent = 'SHOW'; b.onclick = () => { const s = pw.type === 'password'; pw.type = s ? 'text' : 'password'; b.textContent = s ? 'HIDE' : 'SHOW'; }; w.appendChild(b); });
 });
-
-/* ---------- settings: admin email ---------- */
-const _rs = window.renderSettings;
-window.renderSettings = function(root){
-  _rs(root); if(!isAdmin()) return;
-  $('sSchool').closest('.field').insertAdjacentHTML('afterend', '<div class="field"><label>Admin email (low-balance alerts &amp; backup notices)</label><input type="text" id="sAdminEmail" value="' + escapeHtml(D.settings.admin_email || '') + '"></div>');
-  const old = $('sSave').onclick;
-  $('sSave').onclick = async () => { await old(); try{ const v = val('sAdminEmail').trim(); await api('setSettings', {admin_email:v}); D.settings.admin_email = v; }catch(e){ toast(e.message, true); } };
-};
 
 /* ---------- advanced reports ---------- */
 let RF = {from:'', to:'', klass:'', method:'', term:'', teacher:'', status:'', q:'', group:'klass'};
@@ -1550,34 +1627,12 @@ window.renderReports = function(root){
     f('Group summary by', '<select id="rfGroup">' + Object.keys(GL).map(k => '<option value="' + k + '" ' + (RF.group === k ? 'selected' : '') + '>' + GL[k] + '</option>').join('') + '</select>') +
     '</div><div class="helptext">PDF opens the print dialog: choose "Save as PDF". Excel includes a Summary sheet and a Transactions sheet.</div></div><div id="rfBody"></div>';
   const map = {rfFrom:'from', rfTo:'to', rfClass:'klass', rfMethod:'method', rfTerm:'term', rfTeacher:'teacher', rfStatus:'status', rfQ:'q', rfGroup:'group'};
-  Object.keys(map).forEach(id => { $(id).oninput = () => { RF[map[id]] = $(id).value; drawRep(); }; });
+  let rfT; Object.keys(map).forEach(id => { $(id).oninput = () => { RF[map[id]] = $(id).value; if(id === 'rfQ'){ clearTimeout(rfT); rfT = setTimeout(drawRep, 200); } else drawRep(); }; });
   $('rfClear').onclick = () => { RF = {from:'', to:'', klass:'', method:'', term:'', teacher:'', status:'', q:'', group:RF.group}; window.renderReports(root); };
   $('rfXlsx').onclick = e => busy(e.currentTarget, exportXlsx);
   $('rfPdf').onclick = e => busy(e.currentTarget, printReport);
   drawRep();
 };
-
-/* ---------- backup & recovery (admin) ---------- */
-async function renderBackup(root){
-  root.innerHTML = '<div class="panel"><div class="panel-head"><h3>Backups</h3><div style="display:flex;gap:8px"><button class="btn btn-ghost btn-sm" id="bkAlerts">Send low-balance alerts now</button><button class="btn btn-primary btn-sm" id="bkNow">Back up now</button></div></div><div class="helptext">Daily automatic backups (2am) and alerts (7am).</div><div id="bkList" style="margin-top:12px"><div class="sk" style="height:90px"></div></div></div><div class="panel"><div class="panel-head"><h3>Deleted learners</h3></div><div id="bkDel"><div class="sk" style="height:60px"></div></div></div>';
-  $('bkNow').onclick = guard(async () => { const r = await api('runBackup'); toast('Backup created: ' + r.name); renderBackup(root); });
-  $('bkAlerts').onclick = guard(async () => { const r = await api('sendAlerts'); toast(r.learners + ' learners low · ' + r.emails + ' email(s) sent'); });
-  try{
-    const list = await api('listBackups', null, true);
-    $('bkList').innerHTML = tbl(['Backup', 'Created', '', ''], list.map(b => [escapeHtml(b.name), b.created, '<a href="' + escapeHtml(b.url) + '" target="_blank" rel="noopener">Open (owner only)</a>', '<button class="btn btn-danger btn-sm" data-r="' + b.id + '">Restore…</button>']));
-    root.querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
-      const tabs = ['Learners', 'Payments', 'Teachers', 'Terms', 'MealRates', 'Corrections', 'Settings'];
-      openModal('<h3>Restore from backup</h3><p class="helptext" style="margin:-6px 0 10px">A safety backup of the current data is made first. The tabs you tick are replaced by the backup version.</p>' + tabs.map(t => '<label style="font-weight:500"><input type="checkbox" class="rtab" value="' + t + '" style="width:auto;margin-right:8px">' + t + '</label>').join('') + '<div class="modal-actions"><button class="btn btn-ghost" id="rsNo">Cancel</button><button class="btn btn-danger" id="rsGo">Restore selected</button></div>', () => {
-        $('rsNo').onclick = closeModal;
-        $('rsGo').onclick = guard(async () => { const sel = [...document.querySelectorAll('.rtab:checked')].map(x => x.value); if(!sel.length) throw new Error('Tick at least one tab'); if(!confirm('Replace ' + sel.join(', ') + ' with the backup version?')) return; await api('restoreTabs', {id:b.dataset.r, tabs:sel}); closeModal(); await sync(); toast('Restored. Data reloaded.'); renderBackup(root); });
-      });
-    });
-    const del = await api('listDeleted', null, true);
-    $('bkDel').innerHTML = del.length ? tbl(['Name', 'Adm', 'Class', ''], del.map(l => [escapeHtml(l.name), escapeHtml(l.adm), escapeHtml(l.klass), '<button class="btn btn-ghost btn-sm" data-d="' + l.id + '">Restore</button>'])) : '<div class="empty"><h4>No deleted learners</h4>Deleted learners are kept here so they can be recovered.</div>';
-    root.querySelectorAll('[data-d]').forEach(b => b.onclick = guard(async () => { await api('restoreLearner', {id:b.dataset.d}); await sync(); toast('Learner restored'); renderBackup(root); }));
-  }catch(e){ toast(e.message, true); }
-}
-EXT.backup = renderBackup; VIEW_TITLES.backup = ['Backup & Recovery', 'Private backups and record recovery'];
 
 
 /* ===================== SCHOOL THEME + MOBILE + FEE MATHS LAYER ===================== */
@@ -1699,14 +1754,14 @@ window.setView = function(v){ closeSide(); closeModal(); _sv3(v); markNav(v); wi
 function cardify(){ document.querySelectorAll('#viewRoot table:not(.rt),#modalRoot table:not(.rt)').forEach(t => {
   const h = [...t.querySelectorAll('thead th')].map(x => x.textContent.trim()); t.classList.add('rt');
   t.querySelectorAll('tbody tr').forEach(r => [...r.children].forEach((c, i) => { c.setAttribute('data-label', h[i] || ''); if(!c.textContent.trim() && !c.children.length) c.classList.add('nov'); if(h[i] === 'Name' || h[i] === 'Learner') c.classList.add('ttl'); })); }); }
-new MutationObserver(cardify).observe(document.body, {childList:true, subtree:true}); cardify();
+let _cf = 0; new MutationObserver(() => { if(_cf) return; _cf = requestAnimationFrame(() => { _cf = 0; cardify(); }); }).observe(document.body, {childList:true, subtree:true}); cardify();
 
 /* ---------- fee maths: week = 5 days, month = 20 days (4 weeks), meal days counted from first payment ---------- */
 let _fp = null, _fpN = -1;
 function credit(l){
   if(!_fp || _fpN !== D.payments.length){ _fp = {}; _fpN = D.payments.length; D.payments.forEach(p => { if(p.status !== 'Rejected' && (!_fp[p.learner_id] || p.date < _fp[p.learner_id])) _fp[p.learner_id] = p.date; }); }
   const t = currentTerm(), today = todayISO(), first = _fp[l.id]; let spent = 0;
-  if(t && first){ const s = first > t.start ? first : t.start, y = addDay(today, -1), e = y < t.end ? y : t.end; if(e >= s) spent = fee(schoolDays(s, e, t.holidays)); }
+  if(t && first){ const s = first > t.start ? first : t.start, y = addDay(today, -1), e = y < t.end ? y : t.end; if(e >= s){ const k = (t.id || t.name) + '|' + s + '|' + e; spent = spentMemo.get(k); if(spent === undefined){ spent = fee(schoolDays(s, e, t.holidays)); spentMemo.set(k, spent); } } }
   const rate = rateOn(today) || 80, rem = Number(l.balance || 0) - spent;
   return {rem, days:Math.max(0, Math.floor(rem / rate))};
 }
@@ -1767,25 +1822,12 @@ const catOf = (from, to, explicit) => { const e = String(explicit || ''); if(/pr
   document.head.appendChild(s); })();
 const tick = c => '<span class="fx-pop"><svg viewBox="0 0 52 52" width="64" height="64"><circle cx="26" cy="26" r="24" fill="none" stroke="' + c + '" stroke-width="3"/><path d="M14 27l8 8 16-17" fill="none" stroke="' + c + '" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="50" stroke-dashoffset="50" style="animation:fxDraw .6s .25s forwards"/></svg></span>';
 
-/* ---- data plumbing (exited learners are kept out of lunch lists but never lost). Loads learners and finance data IN PARALLEL ---- */
-const _ad = applyData;
-applyData = function(){ _ad(); const ex = STATE.learners.filter(l => l.status === 'Completed');
-  if(ex.length){ const m = {}; FX.exited.concat(ex).forEach(l => m[l.id] = l); FX.exited = Object.values(m); }
-  STATE.learners = STATE.learners.filter(l => l.status !== 'Completed'); };
-sync = async function(silent){
-  let pre = false; try{ pre = isAdmin(); }catch(e){}
-  const fp = pre ? api('finData', null, true).catch(() => null) : null;
-  D = await api('bootstrap', null, silent); FX.exited = []; applyData();
-  if(isAdmin()) try{ Object.assign(FX, (fp && await fp) || await api('finData', null, true)); }catch(e){}
-  ixReset(); };
-window.findLearner = id => STATE.learners.find(l => l.id === id) || FX.exited.find(l => l.id === id);
-
 /* ---- navigation ---- */
-buildNav = function(){ const A = isAdmin(), I = (id, label, icon) => ({id, label, icon}); NAV_ITEMS.length = 0;
+function buildNav(){ const A = isAdmin(), I = (id, label, icon) => ({id, label, icon}); NAV_ITEMS.length = 0;
   NAV_ITEMS.push(I('dashboard', 'Dashboard', '&#9670;'), I('learners', 'Learners', '&#9787;'));
   if(A) NAV_ITEMS.push(I('progress', 'Academic Year & Progression', '&#8679;'), I('admissions', 'Admissions & Interviews', '&#9998;'), I('finance', 'School Fees & Levies', '&#8362;'));
   NAV_ITEMS.push(I('lunch', 'Lunch Program', '&#9749;'), I('cards', 'Meal Cards', '&#9635;'), I('reports', 'Reports', '&#9636;'));
-  if(A) NAV_ITEMS.push(I('settings', 'Settings', '&#9881;'), I('teachers', 'Teachers', '&#9786;'), I('rates', 'Rates & Terms', '&#9201;'), I('audit', 'Audit Log', '&#9776;'), I('backup', 'Backup & Recovery', '&#9729;')); };
+  if(A) NAV_ITEMS.push(I('settings', 'Settings', '&#9881;'), I('teachers', 'Teachers', '&#9786;'), I('rates', 'Rates & Terms', '&#9201;')); }
 Object.assign(VIEW_TITLES, {progress:['Academic Year & Progression', 'Preview and confirm bulk progression'], admissions:['Admissions & Interviews', 'Register, import and admit learners'], finance:['School Fees & Levies', 'Installment payments, balances and status'], lunch:['Lunch Program', 'Wallets, payments and fees (unchanged)']});
 
 /* ---- Lunch hub: links to the untouched lunch views ---- */
@@ -1800,8 +1842,8 @@ EXT.progress = root => {
   STATE.learners.forEach(l => { const n = nextGrade(l.klass); if(n === undefined) bad.push(l); else { const k = (l.klass || '') + '|' + (n === null ? 'Completed/Exited' : n); g[k] = (g[k] || 0) + 1; } });
   const list = Object.entries(g).sort((a, b) => a[0].localeCompare(b[0], undefined, {numeric:true})), cnt = list.reduce((t, x) => t + x[1], 0), ex = list.filter(x => /Exited/.test(x[0])).reduce((t, x) => t + x[1], 0), mv = cnt - ex;
   let card = '';
-  if(pgS === 'confirm') card = '<div class="fx-card fx-in"><h3>Confirm progression</h3><p>Move <b>' + mv + '</b> learners up one grade and exit <b>' + ex + '</b> Grade 9 learners. Academic year <b>' + escapeHtml(cur) + '</b> &rarr; <b>' + escapeHtml(to) + '</b>.</p><div class="helptext"></div><div class="fx-actions"><button class="btn btn-ghost" id="pgNo">Cancel</button><button class="btn btn-primary" id="pgYes">Yes, progress learners now</button></div></div>';
-  if(pgS === 'running') card = '<div class="fx-card fx-in"><h3>Progressing learners&hellip;</h3><div class="fx-bar"><i></i></div><div class="helptext">Taking a backup and moving learners. Please keep this page open.</div></div>';
+  if(pgS === 'confirm') card = '<div class="fx-card fx-in"><h3>Confirm progression</h3><p>Move <b>' + mv + '</b> learners up one grade and exit <b>' + ex + '</b> Grade 9 learners. Academic year <b>' + escapeHtml(cur) + '</b> &rarr; <b>' + escapeHtml(to) + '</b>.</p><div class="helptext">This cannot be undone. Check the academic year and the learner list before you confirm.</div><div class="fx-actions"><button class="btn btn-ghost" id="pgNo">Cancel</button><button class="btn btn-primary" id="pgYes">Yes, progress learners now</button></div></div>';
+  if(pgS === 'running') card = '<div class="fx-card fx-in"><h3>Progressing learners&hellip;</h3><div class="fx-bar"><i></i></div><div class="helptext">Moving learners. Please keep this page open.</div></div>';
   if(pgS === 'done' && pgR) card = '<div class="fx-card fx-ok fx-in fx-center">' + tick('#2e7d4f') + '<h3 style="margin-top:8px">Progression complete</h3><p><b>' + pgR.moved + '</b> learners promoted &middot; <b>' + pgR.exited + '</b> exited &middot; now in academic year <b>' + escapeHtml(pgR.year) + '</b></p>' + (pgR.note ? '<div class="helptext">' + escapeHtml(pgR.note) + '</div>' : '') + '<div class="fx-actions" style="justify-content:center"><button class="btn btn-ghost" id="pgLr">View learners</button><button class="btn btn-primary" id="pgOk">Done</button></div></div>';
   if(pgS === 'error') card = '<div class="fx-card fx-bad fx-in"><h3>Progression failed</h3><p>' + escapeHtml(pgE) + '</p><div class="helptext">Nothing was changed unless the message above says otherwise.</div><div class="fx-actions"><button class="btn btn-primary" id="pgOk">Close</button></div></div>';
   const busy = pgS === 'confirm' || pgS === 'running';
@@ -1817,7 +1859,6 @@ EXT.progress = root => {
   if($('pgYes')) $('pgYes').onclick = async () => {
     pgS = 'running'; EXT.progress(root); let note = '';
     try{
-      try{ await api('runBackup', null, true); }catch(e){ note = 'Backup was skipped: ' + errMsg(e); }
       const r = await api('progress', {to_year:to});
       if(!r) throw new Error('The server returned nothing. Check the progress action in Code.gs.');
       pgR = {moved:r.moved != null ? r.moved : mv, exited:r.exited != null ? r.exited : ex, year:String(to), note}; progTo = '';
@@ -1825,7 +1866,7 @@ EXT.progress = root => {
     }catch(e){ pgE = errMsg(e); pgS = 'error'; }
     EXT.progress(root); }; };
 
-/* ---- Admissions & interviews: register one learner, import many, confirm -> learner appears in Learners ---- */
+/* ---- Admissions & interviews: register one learner, import many, admit one or ALL in a single call ---- */
 const nk = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 const pk = (o, names) => { for(const k of Object.keys(o)) if(names.indexOf(nk(k)) > -1) return String(o[k] == null ? '' : o[k]).trim(); return ''; };
 async function readRows(f){
@@ -1834,46 +1875,94 @@ async function readRows(f){
   return new Promise((res, rej) => Papa.parse(f, {header:true, skipEmptyLines:true, complete:x => res(x.data), error:e => rej(e)})); }
 const okResult = v => { v = String(v || '').trim().toLowerCase(); if(!v) return 'Passed'; return /^(pass|passed|p|yes|y|qualified|admit|admitted)$/.test(v) ? 'Passed' : 'Failed'; };
 const gradeOpts = '<datalist id="grList">' + GRADES.map(g => '<option value="' + g + '">').join('') + '</datalist>';
-let adTab = 'all', adQ = '', impRows = null, impBad = 0, impMsg = null;
+let adTab = 'all', adQ = '', adLim = 60, impRows = null, impBad = 0, impMsg = null, impAdmit = false, adT = null;
+const aTag = (t, c) => '<span class="tag' + (c ? ' ' + c : '') + '">' + escapeHtml(t) + '</span>';
+const hasAdm = a => !!String(a.adm || '').trim();
+
+/* put what the server returned straight into the local copy (no reload needed) */
+function mergeAdmit(r){
+  if(r.learners && r.learners.length) putLearners(r.learners);
+  if(r.applicants && r.applicants.length){ const m = new Map(); FX.a.forEach((a, i) => m.set(a.id, i)); r.applicants.forEach(a => { const i = m.get(a.id); if(i === undefined){ m.set(a.id, FX.a.length); FX.a.push(a); } else FX.a[i] = a; }); }
+  if(r.bills) r.bills.forEach(b => FX.b.push(b));
+  applyData();
+}
+/* admit many applicants: ONE request per 400 learners, the server reads and writes each sheet once */
+async function bulkAdmit(items){
+  let ok = 0; const fails = [];
+  for(let i = 0; i < items.length; i += 400){
+    const r = await api('admitMany', {items:items.slice(i, i + 400)}, true);
+    if(!r || !r.results) throw new Error('The server returned nothing. Check that the latest Code.gs is deployed as a new version.');
+    mergeAdmit(r); r.results.forEach(x => { if(x.ok) ok++; else fails.push(x); });
+  }
+  return {ok, fails};
+}
+function failList(fails){
+  if(!fails.length) return '';
+  const nm = new Map(FX.a.map(a => [a.id, a.name]));
+  return '<div class="helptext" style="text-align:left;margin-top:8px;color:var(--rust)">' + fails.length + ' could not be admitted: ' + escapeHtml(fails.slice(0, 5).map(f => (nm.get(f.id) || '?') + ' (' + f.error + ')').join('; ')) + (fails.length > 5 ? '; …' : '') + '</div>';
+}
+
+function drawAdmTable(root){
+  const box = $('aTbl'); if(!box) return; const q = adQ.toLowerCase();
+  const list = FX.a.filter(a => (adTab === 'all' || (adTab === 'pending' ? a.status !== 'Admitted' : a.status === 'Admitted')) && (!q || (a.name + ' ' + a.ref + ' ' + (a.adm || '')).toLowerCase().includes(q)));
+  const shown = list.slice(0, adLim);
+  box.innerHTML = tbl(['Ref', 'Name', 'From', 'Applying for', 'Category', 'Result', 'Status', 'Fee', 'Admitted by', ''], shown.map(a => { const c = catOf(a.from_class, a.apply_grade, a.category), done = a.status === 'Admitted';
+    return [escapeHtml(a.ref), escapeHtml(a.name), escapeHtml(a.from_class), escapeHtml(a.apply_grade), aTag(CAT[c], c === 'progressive' ? 'gold' : ''), aTag(a.result, a.result === 'Passed' ? '' : 'warn'), done ? aTag('Admitted') : aTag('Pending', 'gold'), fmtMoney(a.fee || FEE[c]),
+      a.admitted_by ? escapeHtml(a.admitted_by) + '<div class="helptext">' + escapeHtml(String(a.admitted_at).slice(0, 16).replace('T', ' ')) + (a.override_reason ? ' &middot; override: ' + escapeHtml(a.override_reason) : '') + '</div>' : '—',
+      done ? '' : '<button class="btn ' + (a.result === 'Passed' ? 'btn-primary' : 'btn-danger') + ' btn-sm" data-ad="' + a.id + '">' + (a.result === 'Passed' ? 'Admit' : 'Override admit') + '</button>']; })) +
+    (list.length ? '<div class="helptext" style="padding:8px 2px">' + shown.length + ' of ' + list.length + ' shown</div>' : '') +
+    (list.length > shown.length ? '<div style="text-align:center;margin-top:8px"><button class="btn btn-ghost btn-sm" id="aMore">Show more (' + (list.length - shown.length) + ' left)</button></div>' : '');
+  if($('aMore')) $('aMore').onclick = () => { adLim += 100; drawAdmTable(root); };
+  box.querySelectorAll('[data-ad]').forEach(b => b.onclick = () => openAdmit(FX.a.find(x => x.id === b.dataset.ad), root));
+}
+
 EXT.admissions = root => {
-  const q = adQ.toLowerCase(), all = FX.a.map(a => Object.assign({}, a, {cat:catOf(a.from_class, a.apply_grade, a.category)}));
-  const list = all.filter(a => (adTab === 'all' || (adTab === 'pending' ? a.status !== 'Admitted' : a.status === 'Admitted')) && (!q || (a.name + ' ' + a.ref + ' ' + (a.adm || '')).toLowerCase().includes(q)));
-  const pend = all.filter(a => a.status !== 'Admitted'), pn = pend.filter(a => a.cat === 'new').length, pp = pend.filter(a => a.cat === 'progressive').length;
+  const all = FX.a, pend = all.filter(a => a.status !== 'Admitted'), pn = pend.filter(a => catOf(a.from_class, a.apply_grade, a.category) === 'new').length, pp = pend.length - pn;
+  const ready = pend.filter(a => a.result === 'Passed' && hasAdm(a)).length, impReady = impRows ? impRows.filter(r => r.result === 'Passed' && r.adm).length : 0;
   root.innerHTML = (impMsg ? '<div class="fx-msg ' + (impMsg.ok ? 'ok' : 'bad') + '">' + escapeHtml(impMsg.t) + '</div>' : '') +
-    '<div class="grid cols-3" style="margin-bottom:16px"><div class="stat-card"><div class="label">New admission &middot; ' + fmtMoney(FEE.new) + '</div><div class="value">' + pn + '</div><div class="helptext">awaiting admission</div></div><div class="stat-card"><div class="label">Progressive (PP2&rarr;Gr 1, Gr 6&rarr;Gr 7) &middot; ' + fmtMoney(FEE.progressive) + '</div><div class="value">' + pp + '</div><div class="helptext">awaiting admission</div></div><div class="stat-card"><div class="label">Admitted</div><div class="value">' + all.filter(a => a.status === 'Admitted').length + '</div></div></div>' +
+    '<div class="grid cols-3" style="margin-bottom:16px"><div class="stat-card"><div class="label">New admission &middot; ' + fmtMoney(FEE.new) + '</div><div class="value">' + pn + '</div><div class="helptext">awaiting admission</div></div><div class="stat-card"><div class="label">Progressive (PP2&rarr;Gr 1, Gr 6&rarr;Gr 7) &middot; ' + fmtMoney(FEE.progressive) + '</div><div class="value">' + pp + '</div><div class="helptext">awaiting admission</div></div><div class="stat-card"><div class="label">Admitted</div><div class="value">' + (all.length - pend.length) + '</div></div></div>' +
     (impRows ? '<div class="fx-card fx-in"><h3>Import preview</h3><p><b>' + impRows.length + '</b> learners ready' + (impBad ? ' &middot; <span style="color:var(--rust)">' + impBad + ' row(s) skipped (missing name or applying grade)</span>' : '') + '. New admission: <b>' + impRows.filter(r => r.cat === 'new').length + '</b> &middot; Progressive: <b>' + impRows.filter(r => r.cat === 'progressive').length + '</b></p>' +
       tbl(['Name', 'From', 'Applying for', 'Category', 'Result'], impRows.slice(0, 6).map(r => [escapeHtml(r.name), escapeHtml(r.from_class), escapeHtml(r.apply_grade), CAT[r.cat], escapeHtml(r.result)])) + (impRows.length > 6 ? '<div class="helptext">&hellip;and ' + (impRows.length - 6) + ' more</div>' : '') +
-      '<div class="fx-actions"><button class="btn btn-ghost" id="impNo">Cancel</button><button class="btn btn-primary" id="impGo">Import ' + impRows.length + ' learners</button></div></div>' : '') +
-    '<div class="panel"><div class="panel-head"><h3>Admissions &middot; ' + escapeHtml(FX.s.academic_year) + '</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="file" id="aFile" accept=".csv,.txt,.xls,.xlsx" style="display:none"><button class="btn btn-primary btn-sm" id="aReg">+ Register learner</button><button class="btn btn-ghost btn-sm" id="aImp">Import Excel / CSV</button><button class="btn btn-ghost btn-sm" id="aTpl">Template</button></div></div>' +
-    '<div class="helptext" style="margin-bottom:10px">Import columns: ref, name, gender, from_class, adm, apply_grade, result (Passed / Failed, blank = Passed), category (optional). Category is detected automatically: PP2&rarr;Grade 1 and Grade 6&rarr;Grade 7 are progressive (' + fmtMoney(FEE.progressive) + '), all others are new admissions (' + fmtMoney(FEE.new) + '). Confirming an admission places the learner straight into the Learners list under the grade applied for.</div>' +
+      (impReady ? '<label class="helptext" style="display:flex;gap:8px;align-items:center;margin-top:10px;cursor:pointer"><input type="checkbox" id="impAd" style="width:auto"' + (impAdmit ? ' checked' : '') + '> Also admit the ' + impReady + ' learner' + (impReady === 1 ? '' : 's') + ' who passed and have an admission number, straight away</label>' : '') +
+      '<div id="impBox"></div><div class="fx-actions" id="impAct"><button class="btn btn-ghost" id="impNo">Cancel</button><button class="btn btn-primary" id="impGo">Import ' + impRows.length + ' learners</button></div></div>' : '') +
+    '<div class="panel"><div class="panel-head"><h3>Admissions &middot; ' + escapeHtml(FX.s.academic_year) + '</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="file" id="aFile" accept=".csv,.txt,.xls,.xlsx" style="display:none">' + (ready ? '<button class="btn btn-primary btn-sm" id="aAll">Admit all passed (' + ready + ')</button>' : '') + '<button class="btn btn-primary btn-sm" id="aReg">+ Register learner</button><button class="btn btn-ghost btn-sm" id="aImp">Import Excel / CSV</button><button class="btn btn-ghost btn-sm" id="aTpl">Template</button></div></div>' +
+    '<div class="helptext" style="margin-bottom:10px">Import columns: ref, name, gender, from_class, adm, apply_grade, result (Passed / Failed, blank = Passed), category (optional). Category is detected automatically: PP2&rarr;Grade 1 and Grade 6&rarr;Grade 7 are progressive (' + fmtMoney(FEE.progressive) + '), all others are new admissions (' + fmtMoney(FEE.new) + '). Admitting places the learner straight into the Learners list under the grade applied for.</div>' +
     '<div class="tabs"><button data-tb="all" class="' + (adTab === 'all' ? 'active' : '') + '">All</button><button data-tb="pending" class="' + (adTab === 'pending' ? 'active' : '') + '">Pending</button><button data-tb="done" class="' + (adTab === 'done' ? 'active' : '') + '">Admitted</button></div>' +
-    '<div class="search-row"><input type="search" class="grow" id="aQ" placeholder="Search name, ref or adm no." value="' + escapeHtml(adQ) + '"></div>' +
-    tbl(['Ref', 'Name', 'From', 'Applying for', 'Category', 'Result', 'Status', 'Fee', 'Admitted by', ''], list.map(a => [escapeHtml(a.ref), escapeHtml(a.name), escapeHtml(a.from_class), escapeHtml(a.apply_grade), '<span class="tag' + (a.cat === 'progressive' ? ' gold' : '') + '">' + CAT[a.cat] + '</span>',
-      stTag(a.result === 'Passed' ? 'Verified' : 'Rejected').replace(/>[^<]*</, '>' + escapeHtml(a.result) + '<'), a.status === 'Admitted' ? stTag('Approved').replace(/>[^<]*</, '>Admitted<') : stTag('Pending'), fmtMoney(a.fee || FEE[a.cat]),
-      a.admitted_by ? escapeHtml(a.admitted_by) + '<div class="helptext">' + escapeHtml(String(a.admitted_at).slice(0, 16).replace('T', ' ')) + (a.override_reason ? ' &middot; override: ' + escapeHtml(a.override_reason) : '') + '</div>' : '—',
-      a.status === 'Admitted' ? '' : '<button class="btn ' + (a.result === 'Passed' ? 'btn-primary' : 'btn-danger') + ' btn-sm" data-ad="' + a.id + '">' + (a.result === 'Passed' ? 'Admit' : 'Override admit') + '</button>'])) + '</div>';
-  impMsg = null;
-  root.querySelectorAll('[data-tb]').forEach(b => b.onclick = () => { adTab = b.dataset.tb; EXT.admissions(root); });
-  $('aQ').oninput = e => { adQ = e.target.value; EXT.admissions(root); const i = $('aQ'); i.focus(); i.setSelectionRange(adQ.length, adQ.length); };
+    '<div class="search-row"><input type="search" class="grow" id="aQ" placeholder="Search name, ref or adm no." value="' + escapeHtml(adQ) + '"></div><div id="aTbl"></div></div>';
+  impMsg = null; drawAdmTable(root);
+  root.querySelectorAll('[data-tb]').forEach(b => b.onclick = () => { adTab = b.dataset.tb; adLim = 60; EXT.admissions(root); });
+  $('aQ').oninput = e => { adQ = e.target.value; clearTimeout(adT); adT = setTimeout(() => { adLim = 60; drawAdmTable(root); }, 150); };
   $('aReg').onclick = () => openRegister(root);
+  if($('aAll')) $('aAll').onclick = () => openBulkAdmit(root);
   $('aTpl').onclick = () => { const csv = 'ref,name,gender,from_class,adm,apply_grade,result,category\nINT001,Jane Wanjiru,Female,PP2,1234,Grade 1,Passed,\nINT002,John Otieno,Male,,,Grade 4,Passed,New\n', a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'})); a.download = 'admissions_template.csv'; a.click(); };
   $('aImp').onclick = () => { $('aFile').value = ''; $('aFile').click(); };
   $('aFile').onchange = async e => { const f = e.target.files[0]; if(!f) return;
     try{
-      const raw = await readRows(f), rs = raw.map(o => { const r = {ref:pk(o, ['ref', 'refno', 'interviewno', 'indexno']), name:pk(o, ['name', 'fullname', 'learnername', 'learner']), gender:pk(o, ['gender', 'sex']), from_class:pk(o, ['fromclass', 'currentclass', 'previousclass', 'class']), adm:pk(o, ['adm', 'admno', 'admissionno', 'admissionnumber']), apply_grade:pk(o, ['applygrade', 'grade', 'applyinggrade', 'admittedgrade', 'classapplied', 'applyingfor']), result:okResult(pk(o, ['result', 'status', 'outcome'])), category:pk(o, ['category', 'type', 'admissiontype'])}; r.cat = catOf(r.from_class, r.apply_grade, r.category); r.category = CAT[r.cat]; r.fee = FEE[r.cat]; return r; }),
+      const raw = await readRows(f), rs = raw.map(o => { const r = {ref:pk(o, ['ref', 'refno', 'interviewno', 'indexno']), name:pk(o, ['name', 'fullname', 'learnername', 'learner']), gender:pk(o, ['gender', 'sex']), from_class:pk(o, ['fromclass', 'currentclass', 'previousclass', 'class']), adm:pk(o, ['adm', 'admno', 'admissionno', 'admissionnumber']), apply_grade:pk(o, ['applygrade', 'grade', 'applyinggrade', 'admittedgrade', 'classapplied', 'applyingfor']), result:okResult(pk(o, ['result', 'status', 'outcome'])), category:pk(o, ['category', 'type', 'admissiontype'])}; r.cat = catOf(r.from_class, r.apply_grade, r.category); r.category = CAT[r.cat]; return r; }),
         good = rs.filter(r => r.name && r.apply_grade); impBad = rs.length - good.length;
       if(!good.length) throw new Error('No learners found. The file needs at least the columns "name" and "apply_grade" (grade applying for).');
-      impRows = good; EXT.admissions(root);
+      impRows = good; impAdmit = false; EXT.admissions(root);   /* admitting is never pre-ticked */
     }catch(err){ impMsg = {ok:false, t:'Could not read the file: ' + errMsg(err)}; EXT.admissions(root); } };
+  if($('impAd')) $('impAd').onchange = e => { impAdmit = e.target.checked; };
   if($('impNo')) $('impNo').onclick = () => { impRows = null; EXT.admissions(root); };
-  if($('impGo')) $('impGo').onclick = async () => { const b = $('impGo'); b.disabled = true; let added = 0, dup = 0;
+  if($('impGo')) $('impGo').onclick = async () => {
+    const n = impRows.length, wantAdmit = !!($('impAd') && $('impAd').checked); impAdmit = wantAdmit;
+    $('impAct').style.display = 'none'; $('impBox').innerHTML = '<div class="fx-bar"><i></i></div><div class="helptext">Saving ' + n + ' learners in one go' + (wantAdmit ? ' and admitting them' : '') + '… please keep this page open.</div>';
+    let added = 0, dup = 0, msg = '', okAll = true;
     try{
-      for(let i = 0; i < impRows.length; i += 50){ b.textContent = 'Importing ' + Math.min(i + 50, impRows.length) + ' / ' + impRows.length + '…';
-        const r = await api('importPassList', {rows:impRows.slice(i, i + 50), year:FX.s.academic_year}, true);
-        if(!r) throw new Error('The server returned nothing. Check that importPassList exists in Code.gs and the web app was redeployed.');
-        added += +r.added || 0; dup += +r.duplicates || 0; }
-      impRows = null; impMsg = {ok:true, t:added + ' imported · ' + dup + ' duplicates skipped'}; await sync();
-    }catch(err){ impMsg = {ok:false, t:'Import failed: ' + errMsg(err)}; }
+      const rows = impRows.map(r => ({ref:r.ref, name:r.name, gender:r.gender, from_class:r.from_class, adm:r.adm, apply_grade:r.apply_grade, result:r.result, category:r.category})), recs = [];
+      for(let i = 0; i < rows.length; i += 1000){
+        const r = await api('importPassList', {rows:rows.slice(i, i + 1000)}, true);
+        if(!r) throw new Error('The server returned nothing. Check that the latest Code.gs is deployed as a new version.');
+        added += +r.added || 0; dup += +r.duplicates || 0; (r.records || []).forEach(x => { FX.a.push(x); recs.push(x); });
+      }
+      msg = added + ' imported · ' + dup + ' duplicates skipped';
+      if(wantAdmit){
+        const items = recs.filter(x => x.result === 'Passed' && hasAdm(x)).map(x => ({id:x.id, adm:String(x.adm).trim(), override_reason:''}));
+        if(items.length){ const r = await bulkAdmit(items); msg += ' · ' + r.ok + ' admitted' + (r.fails.length ? ' · ' + r.fails.length + ' could not be admitted (see Pending)' : ''); if(r.fails.length) okAll = false; }
+      }
+      impRows = null; impAdmit = false; impMsg = {ok:okAll, t:msg};
+    }catch(err){ impMsg = {ok:false, t:(added ? msg + ' · ' : '') + 'Stopped: ' + errMsg(err) + ' Refreshing the list to show what was saved.'}; impRows = null; try{ await sync(true); }catch(_){} }
     EXT.admissions(root); };
   root.querySelectorAll('[data-ad]').forEach(b => b.onclick = () => openAdmit(FX.a.find(x => x.id === b.dataset.ad), root)); };
 
@@ -1881,6 +1970,21 @@ function admitDone(title, line){
   closeModal();
   openModal('<div class="fx-center">' + tick('#2e7d4f') + '<h3 style="margin-top:8px">' + escapeHtml(title) + '</h3><p>' + line + '</p></div><div class="modal-actions"><button class="btn btn-ghost" id="adX">Close</button><button class="btn btn-primary" id="adL">View in Learners</button></div>', () => {
     $('adX').onclick = closeModal; $('adL').onclick = () => { closeModal(); setView('learners'); }; }); }
+
+function openBulkAdmit(root){
+  const pend = FX.a.filter(a => a.status !== 'Admitted'), items = pend.filter(a => a.result === 'Passed' && hasAdm(a)), noAdm = pend.filter(a => a.result === 'Passed' && !hasAdm(a)).length, failed = pend.filter(a => a.result !== 'Passed').length;
+  if(!items.length){ toast('No passed applicants with an admission number are waiting.', true); return; }
+  openModal('<h3>Admit all passed learners</h3><p><b>' + items.length + '</b> learner' + (items.length === 1 ? '' : 's') + ' will be admitted in one go and placed in the grade applied for. The admission fee is billed automatically.</p>' +
+    (noAdm ? '<div class="helptext">' + noAdm + ' passed applicant(s) have no admission number and stay pending.</div>' : '') + (failed ? '<div class="helptext">' + failed + ' who did not pass are not included (admit those one by one with an override reason).</div>' : '') +
+    '<div id="baBox"></div><div class="modal-actions" id="baAct"><button class="btn btn-ghost" id="baNo">Cancel</button><button class="btn btn-primary" id="baGo">Admit ' + items.length + ' learner' + (items.length === 1 ? '' : 's') + '</button></div>', () => {
+    $('baNo').onclick = closeModal;
+    $('baGo').onclick = async () => {
+      $('baAct').style.display = 'none'; $('baBox').innerHTML = '<div class="fx-bar"><i></i></div><div class="helptext">Admitting ' + items.length + ' learners… this takes a few seconds. Please keep this page open.</div>';
+      try{
+        const r = await bulkAdmit(items.map(a => ({id:a.id, adm:String(a.adm).trim(), override_reason:''})));
+        admitDone(r.ok + ' learner' + (r.ok === 1 ? '' : 's') + ' admitted', 'They are now in the Learners list under the grade applied for, with their admission fee billed.' + failList(r.fails));
+      }catch(e){ try{ await sync(true); }catch(_){} $('baBox').innerHTML = '<div class="fx-msg bad">' + escapeHtml(errMsg(e)) + ' The list was refreshed from the server, so check what was admitted.</div>'; $('baAct').innerHTML = '<button class="btn btn-primary" id="baX">Close</button>'; $('baAct').style.display = ''; $('baX').onclick = closeModal; }
+      EXT.admissions(root); }; }); }
 
 function openRegister(root){
   openModal('<h3>Register learner</h3>' + gradeOpts +
@@ -1895,17 +1999,17 @@ function openRegister(root){
     $('rNo').onclick = closeModal;
     const bad = m => { const e = $('rErr'); e.textContent = m; e.style.display = 'block'; };
     const go = async admit => {
-      const rec = {name:$('rN').value.trim(), gender:$('rG').value, adm:$('rA').value.trim(), from_class:$('rF').value.trim(), apply_grade:$('rT').value.trim(), result:'Passed', ref:'REG' + Date.now().toString().slice(-6), year:FX.s.academic_year};
-      rec.category = CAT[catOf(rec.from_class, rec.apply_grade, $('rC').value)]; rec.fee = FEE[catOf(rec.from_class, rec.apply_grade, $('rC').value)];
+      const rec = {name:$('rN').value.trim(), gender:$('rG').value, adm:$('rA').value.trim(), from_class:$('rF').value.trim(), apply_grade:$('rT').value.trim(), ref:'REG' + Date.now().toString().slice(-6)}, c = catOf(rec.from_class, rec.apply_grade, $('rC').value);
+      rec.category = CAT[c]; $('rErr').style.display = 'none';
       if(!rec.name || !rec.apply_grade) return bad('Enter the learner name and the grade being applied for.');
       if(admit && !rec.adm) return bad('Enter an admission number to admit now.');
       $('rSv').disabled = $('rAd').disabled = true;
       try{
-        const r = await api('registerApplicant', rec, true);
-        if(!r || !r.applicant) throw new Error('The server returned nothing. Check that registerApplicant exists in Code.gs and the web app was redeployed.');
-        if(admit) await api('admit', {id:r.applicant.id, adm:rec.adm, override_reason:'', by:D.name}, true);
-        await sync();
-        if(admit){ admitDone('Learner admitted', escapeHtml(rec.name) + ' is now in <b>' + escapeHtml(rec.apply_grade) + '</b> · fee ' + fmtMoney(rec.fee)); } else { closeModal(); toast('Learner registered'); }
+        const r = await api('registerApplicant', Object.assign({admit}, rec), true);   /* register AND admit in ONE request */
+        if(!r || !r.applicant) throw new Error('The server returned nothing. Check that the latest Code.gs is deployed as a new version.');
+        if(admit && r.admit_error){ FX.a.push(r.applicant); applyData(); $('rNo').textContent = 'Close'; bad('Saved as pending, but could not be admitted: ' + r.admit_error + '. Close this and admit from the list.'); EXT.admissions(root); return; }
+        if(admit){ mergeAdmit(r); admitDone('Learner admitted', escapeHtml(rec.name) + ' is now in <b>' + escapeHtml(rec.apply_grade) + '</b> · fee ' + fmtMoney(FEE[c])); }
+        else { FX.a.push(r.applicant); closeModal(); toast('Learner registered'); }
         EXT.admissions(root);
       }catch(e){ $('rSv').disabled = $('rAd').disabled = false; bad(errMsg(e)); } };
     $('rSv').onclick = () => go(false); $('rAd').onclick = () => go(true); }); }
@@ -1921,8 +2025,8 @@ function openAdmit(a, root){
         const adm = $('aAdm') ? $('aAdm').value.trim() : String(a.adm || ''), why = $('aWhy') ? $('aWhy').value.trim() : '', bad = m => { const e = $('aErr'); e.textContent = m; e.style.display = 'block'; };
         if(!adm) return bad('Enter the admission number.'); if(ov && !why) return bad('Enter the override reason.');
         $('aGo').disabled = true;
-        try{ const r = await api('admit', {id:a.id, adm, override_reason:why, by:D.name}, true); if(!r) throw new Error('The server returned nothing. Check the admit action in Code.gs.');
-          await sync(); admitDone('Learner admitted', escapeHtml(a.name) + ' is now in <b>' + escapeHtml(a.apply_grade) + '</b> · fee ' + fmtMoney(FEE[c])); EXT.admissions(root);
+        try{ const r = await api('admit', {id:a.id, adm, override_reason:why}, true); if(!r) throw new Error('The server returned nothing. Check the admit action in Code.gs.');
+          mergeAdmit(r); admitDone('Learner admitted', escapeHtml(a.name) + ' is now in <b>' + escapeHtml(a.apply_grade) + '</b> · fee ' + fmtMoney(FEE[c])); EXT.admissions(root);
         }catch(e){ $('aGo').disabled = false; bad(errMsg(e)); } }; }); }
 
 /* ======================= SCHOOL FEES & LEVIES: installments ======================= */
@@ -1954,7 +2058,7 @@ EXT.finance = root => {
   root.querySelectorAll('[data-hist]').forEach(b => b.onclick = () => openFinHist(b.dataset.hist, T, root));
   if($('fxBill')) $('fxBill').onclick = () => openModal('<h3>Bill building levy</h3><div class="field-row"><div class="field"><label>Academic year</label><input type="text" id="lY" value="' + escapeHtml(FX.s.academic_year) + '"></div><div class="field"><label>Amount per learner (KSh)</label><input type="number" id="lA" value="' + (FX.s.levy_amount || 3750) + '"></div></div><div class="helptext">Bills every active learner. Learners already billed for this year are skipped, so nobody is billed twice.</div><div class="modal-actions"><button class="btn btn-ghost" id="lNo">Cancel</button><button class="btn btn-primary" id="lGo">Bill all</button></div>', () => {
     $('lNo').onclick = closeModal;
-    $('lGo').onclick = guard(async () => { const r = await api('billLevy', {year:val('lY'), amount:val('lA')}); closeModal(); await sync(); toast(r.billed + ' billed · ' + r.skipped + ' already billed'); EXT.finance(root); }); }); };
+    $('lGo').onclick = guard(async () => { const r = await api('billLevy', {year:val('lY'), amount:val('lA')}); closeModal(); (r.bills || []).forEach(b => FX.b.push(b)); FX.s.levy_amount = r.levy_amount; ixReset(); toast(r.billed + ' billed · ' + r.skipped + ' already billed'); EXT.finance(root); }); }); };
 
 /* Update payment: add the next installment against the learner's bill.
    Fields are found with data-q attributes (never ids) so they cannot clash with, or be cached from, any other form in the app. */
