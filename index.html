@@ -1118,7 +1118,7 @@ const isAdmin = () => ROLE === 'admin';
 let lastBtn=null,lastT=0;
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('button.btn,button.login-btn');if(b){lastBtn=b;lastT=Date.now();}},true);
 (function(){const s=document.createElement('style');s.textContent='.is-loading{position:relative;pointer-events:none;color:transparent!important}.is-loading::after{content:"";position:absolute;left:50%;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border:2px solid rgba(22,48,41,.25);border-top-color:#163029;border-radius:50%;animation:spin .7s linear infinite}.btn-danger.is-loading::after{border-top-color:#B84C3E}';document.head.appendChild(s);})();
-const LONG = {bootstrap:1, admitMany:1, importPassList:1, progress:1, billLevy:1, saveLearners:1, registerApplicant:1};
+const LONG = {bootstrap:1, admitMany:1, importPassList:1, progress:1, billFees:1, saveLearners:1, registerApplicant:1};
 let _exp = false;
 function expired(){ if(_exp) return; _exp = true; toast('Your session has expired. Please log in again.', true); setTimeout(() => window.logoutUser(), 1500); }
 async function api(action, data, silent){
@@ -1230,24 +1230,11 @@ window.saveSettings = async () => {
   }catch(e){ toast(e.message, true); return false; }
 };
 
-/* ---------- lunch payment: evidence photos are shrunk on the phone before upload (a 5 MB photo becomes ~200 KB) ---------- */
-function packImage(f){
-  const raw = () => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res({name:f.name, mime:f.type, b64:r.result.split(',')[1]}); r.onerror = () => rej(new Error('Could not read the image.')); r.readAsDataURL(f); });
-  if(!/^image\/(jpe?g|png|webp)$/i.test(f.type) || f.size < 250000) return raw();
-  return new Promise(res => {
-    const img = new Image(), u = URL.createObjectURL(f);
-    img.onload = () => { try{ const k = Math.min(1, 1400 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); const d = c.toDataURL('image/jpeg', .72); URL.revokeObjectURL(u); res({name:f.name.replace(/\.\w+$/, '') + '.jpg', mime:'image/jpeg', b64:d.split(',')[1]}); }catch(e){ raw().then(res); } };
-    img.onerror = () => raw().then(res); img.src = u;
-  });
-}
+/* ---------- lunch payment (no screenshot upload: the payment is recorded and the admin verifies it) ---------- */
 window.creditWallet = async (l, amount, ref, date, method, note) => {
-  const f = document.getElementById('mEvid') && document.getElementById('mEvid').files[0];
-  const evidence = f ? await packImage(f) : null;
-  const r = await api('addPayment', {learner_id:l.id, amount, ref, date, method, note, evidence});
+  const r = await api('addPayment', {learner_id:l.id, amount, ref, date, method, note});
   D.payments.push(r.payment); applyData();
 };
-const _drawManual = drawManualPay;
-window.drawManualPay = () => { _drawManual(); const b = document.getElementById('mSubmit'); b.insertAdjacentHTML('beforebegin', '<div class="field"><label>Evidence (screenshot, optional)</label><input type="file" id="mEvid" accept="image/*"><div class="helptext">A message or screenshot is evidence only. Payments stay "Pending verification" until the admin confirms.</div></div>'); };
 const _submitManual = submitManualPayment;
 window.submitManualPayment = guard(_submitManual);
 
@@ -1292,8 +1279,7 @@ function renderCorrections(root){
     const p = D.payments.find(x => x.id === c.payment_id) || {};
     return [lname(p.learner_id), escapeHtml(c.requested_by), fmtMoney(c.old_amount), fmtMoney(c.new_amount), escapeHtml(c.reason), escapeHtml(c.new_ref||''),
       isAdmin() ? '<button class="btn btn-primary btn-sm" data-ap="'+c.id+'">Approve</button> <button class="btn btn-danger btn-sm" data-rj="'+c.id+'">Reject</button>' : stTag('Pending')]; }));
-  document.getElementById('cPays').innerHTML = tbl(['Date','Learner','Amount','Ref','Status','Evidence',''], pays.map(p => [fmtDate(p.date), lname(p.learner_id), fmtMoney(p.amount), escapeHtml(p.ref||'—'), stTag(p.status),
-    p.evidence_url ? '<a href="'+escapeHtml(p.evidence_url)+'" target="_blank">View</a>' : '—',
+  document.getElementById('cPays').innerHTML = tbl(['Date','Learner','Amount','Ref','Status',''], pays.map(p => [fmtDate(p.date), lname(p.learner_id), fmtMoney(p.amount), escapeHtml(p.ref||'—'), stTag(p.status),
     (isAdmin() && p.status==='Pending verification' ? '<button class="btn btn-ghost btn-sm" data-vf="'+p.id+'">Verify</button> ' : '') + '<button class="btn btn-ghost btn-sm" data-rq="'+p.id+'">Request correction</button>']));
   document.getElementById('cHist').innerHTML = tbl(['Requested','By','Original','Proposed','Status','Decided by'], D.corrections.filter(c => c.status !== 'Pending').map(c => [fmtDate(String(c.requested_at).slice(0,10)), escapeHtml(c.requested_by), fmtMoney(c.old_amount), fmtMoney(c.new_amount), stTag(c.status), escapeHtml(c.decided_by||'')]));
   const reload = async () => { await sync(); renderCorrections(root); };
@@ -1764,7 +1750,7 @@ function markNav(v){ document.body.classList.toggle('cl', !isAdmin());
   bn.innerHTML = BN.map(b => '<a data-k="' + b[0] + '" class="' + (v === b[0] ? 'on' : '') + '"><b>' + b[2] + '</b>' + b[1] + '</a>').join('') + '<a data-k="more" class="' + (BN.some(b => b[0] === v) ? '' : 'on') + '"><b>&#8943;</b>More</a>';
   bn.querySelectorAll('a').forEach(a => a.onclick = () => a.dataset.k === 'more' ? openMore() : setView(a.dataset.k)); }
 const _sv3 = window.setView;
-window.setView = function(v){ closeSide(); closeModal(); _sv3(v); markNav(v); window.scrollTo(0, 0); };
+window.setView = function(v){ if(v === 'reports' && !isAdmin()) v = 'dashboard'; closeSide(); closeModal(); _sv3(v); markNav(v); window.scrollTo(0, 0); };
 
 /* ---------- phone: turn every table row into a card (labels taken from the column headings) ---------- */
 function cardify(){ document.querySelectorAll('#viewRoot table:not(.rt),#modalRoot table:not(.rt)').forEach(t => {
@@ -1785,8 +1771,14 @@ function credit(l){
    Paste this INSIDE the portal IIFE: directly above its final closing line "})();" (right after the credit() function).
    Replace the whole previous module with this one.
    It needs api, D, sync, tbl, guard, val, $, loadScript etc. from that scope. */
-const FX = {a:[], f:[], b:[], pg:[], s:{academic_year:'2027', levy_amount:3750}, exited:[]};
-const ACC = {admission:'Admission Fee', levy:'Building Levy'};
+const FX = {a:[], f:[], b:[], pg:[], s:{academic_year:'2027'}, exited:[]};
+const ACC = {admission:'Admission Fee', pta:'PTA Support', exam:'Exams', activity:'Activity'};
+const RACC = Object.assign({lunch:'Lunch Program'}, ACC);
+let fxYear = '', fxTerm = '';                                   /* the period shown on the fee pages, dashboard and statements */
+const curT = () => { const t = currentTerm(), m = t && String(t.name).match(/[123]/); return m ? 'T' + m[0] : 'T1'; };
+const yrOf = () => String(fxYear || (FX.s && FX.s.academic_year) || new Date().getFullYear());
+const perOf = a => a === 'admission' ? '' : a === 'activity' ? yrOf() : yrOf() + '-' + (fxTerm || curT());
+const perLab = (a, p) => !p ? '' : a === 'activity' ? String(p) : String(p).replace('-T', ' \u00b7 Term ');
 const FEE = {new:10000, progressive:5000};                       /* admission fee per category */
 const CAT = {new:'New Admission', progressive:'Progressive Admission'};
 const GRADES = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8', 'Grade 9'];
@@ -1801,13 +1793,13 @@ function nextGrade(k){ k = String(k || '').trim(); let m;
 let _ix = null;
 const ixReset = () => { _ix = null; };
 const actP = p => p.status !== 'Voided';                        /* voided payments never count */
-function ix(){ if(_ix) return _ix; const m = {}, g = (id, a) => { const k = id + '|' + a; return m[k] || (m[k] = {b:0, p:0, n:0, last:''}); };
-  FX.b.forEach(x => { g(x.learner_id, x.account).b += Number(x.amount); });
-  FX.f.forEach(x => { if(!actP(x)) return; const e = g(x.learner_id, x.account); e.p += Number(x.amount); e.n++; const d = String(x.date || '').slice(0, 10); if(d > e.last) e.last = d; });
+function ix(){ if(_ix) return _ix; const m = {}, g = (id, a, p) => { const k = id + '|' + a + '|' + (p || ''); return m[k] || (m[k] = {b:0, p:0, n:0, last:''}); };
+  FX.b.forEach(x => { g(x.learner_id, x.account, x.period).b += Number(x.amount); });
+  FX.f.forEach(x => { if(!actP(x)) return; const e = g(x.learner_id, x.account, x.period); e.p += Number(x.amount); e.n++; const d = String(x.date || '').slice(0, 10); if(d > e.last) e.last = d; });
   return _ix = m; }
-const bal = (id, acc) => { const e = ix()[id + '|' + acc] || {b:0, p:0, n:0, last:''}; return {b:e.b, p:e.p, r:e.b - e.p, n:e.n, last:e.last}; };
+const bal = (id, acc, per) => { const e = ix()[id + '|' + acc + '|' + (per || '')] || {b:0, p:0, n:0, last:''}; return {b:e.b, p:e.p, r:e.b - e.p, n:e.n, last:e.last}; };
 const stOf = x => x.b <= 0 ? '' : x.r <= 0 ? 'Paid' : x.p > 0 ? 'Partial' : 'Not paid';
-const tot = acc => ALL().reduce((t, l) => { const x = bal(l.id, acc), s = stOf(x); if(!s) return t; t.b += x.b; t.p += x.p; t.r += x.r; t[s === 'Paid' ? 'paid' : s === 'Partial' ? 'part' : 'none']++; return t; }, {b:0, p:0, r:0, paid:0, part:0, none:0});
+const tot = (acc, per) => ALL().reduce((t, l) => { const x = bal(l.id, acc, per), s = stOf(x); if(!s) return t; t.b += x.b; t.p += x.p; t.r += x.r; t[s === 'Paid' ? 'paid' : s === 'Partial' ? 'part' : 'none']++; return t; }, {b:0, p:0, r:0, paid:0, part:0, none:0});
 const ST = {'Paid':'g', 'Partial':'y', 'Not paid':'r'};           /* green / yellow / red */
 const chip = s => s ? '<span class="fx-chip ' + ST[s] + '">' + s + '</span>' : '';
 const mini = x => { const p = x.b ? Math.min(100, Math.round(x.p / x.b * 100)) : 0; return '<div class="fx-mini"><i class="' + ST[stOf(x)] + '" style="width:' + p + '%"></i></div>'; };
@@ -1841,13 +1833,16 @@ const tick = c => '<span class="fx-pop"><svg viewBox="0 0 52 52" width="64" heig
 /* ---- navigation ---- */
 function buildNav(){ const A = isAdmin(), I = (id, label, icon) => ({id, label, icon}); NAV_ITEMS.length = 0;
   NAV_ITEMS.push(I('dashboard', 'Dashboard', '&#9670;'), I('learners', 'Learners', '&#9787;'));
-  if(A) NAV_ITEMS.push(I('progress', 'Academic Year & Progression', '&#8679;'), I('admissions', 'Admissions & Interviews', '&#9998;'), I('finance', 'School Fees & Levies', '&#8362;'));
-  NAV_ITEMS.push(I('lunch', 'Lunch Program', '&#9749;'), I('cards', 'Meal Cards', '&#9635;'), I('reports', 'Reports', '&#9636;'));
-  if(A) NAV_ITEMS.push(I('settings', 'Settings', '&#9881;'), I('teachers', 'Teachers', '&#9786;'), I('rates', 'Rates & Terms', '&#9201;')); }
-Object.assign(VIEW_TITLES, {progress:['Academic Year & Progression', 'Preview and confirm bulk progression'], admissions:['Admissions & Interviews', 'Register, import and admit learners'], finance:['School Fees & Levies', 'Installment payments, balances and status'], lunch:['Lunch Program', 'Wallets, payments and fees (unchanged)']});
+  if(A) NAV_ITEMS.push(I('progress', 'Academic Year & Progression', '&#8679;'), I('admissions', 'Admissions & Interviews', '&#9998;'), I('finance', 'School Fees', '&#8362;'));
+  NAV_ITEMS.push(I('lunch', 'Lunch Program', '&#9749;'));
+  if(!A) NAV_ITEMS.push(I('remedial', 'Remedial', '&#9733;'));
+  NAV_ITEMS.push(I('cards', 'Meal Cards', '&#9635;'));
+  if(A) NAV_ITEMS.push(I('reports', 'Reports', '&#9636;'), I('settings', 'Settings', '&#9881;'), I('teachers', 'Teachers', '&#9786;'), I('rates', 'Rates & Terms', '&#9201;'));
+  BN.length = 0; BN.push(['dashboard', 'Home', '&#8962;'], ['learners', 'Learners', '&#9787;'], ['payments', 'Pay', '&#8383;'], ['fees', 'Fees', '&#8362;']); if(!A) BN.push(['remedial', 'Remedial', '&#9733;']); }
+Object.assign(VIEW_TITLES, {progress:['Academic Year & Progression', 'Preview and confirm bulk progression'], admissions:['Admissions & Interviews', 'Register, import and admit learners'], finance:['School Fees', 'Admission, PTA Support, Exams and Activity: installments, balances and status'], lunch:['Lunch Program', 'Wallets, payments and fees (unchanged)'], remedial:['Remedial', 'Monthly remedial fees for your classes']});
 
 /* ---- Lunch hub: links to the untouched lunch views ---- */
-EXT.lunch = root => { root.innerHTML = '<div class="panel"><div class="panel-head"><h3>Lunch Program</h3><span class="tag gold">KSh ' + rateOn(todayISO()) + '/day</span></div><div class="helptext" style="margin-bottom:12px">Lunch wallets stay completely separate from admission fees and the building levy.</div><div class="grid cols-3">' +
+EXT.lunch = root => { root.innerHTML = '<div class="panel"><div class="panel-head"><h3>Lunch Program</h3><span class="tag gold">KSh ' + rateOn(todayISO()) + '/day</span></div><div class="helptext" style="margin-bottom:12px">Lunch wallets stay completely separate from the school fees.</div><div class="grid cols-3">' +
   [['payments', 'Record lunch payment', 'Verify a notification and credit a wallet'], ['fees', 'Lunch fees', 'Due, paid, remaining, days covered'], ['corrections', 'Payments & Corrections', 'Verify payments, review corrections']].map(x => '<div class="stat-card" style="cursor:pointer" data-go="' + x[0] + '"><div class="value" style="font-size:18px">' + x[1] + '</div><div class="helptext">' + x[2] + '</div></div>').join('') + '</div></div>';
   root.querySelectorAll('[data-go]').forEach(e => e.onclick = () => setView(e.dataset.go)); };
 
@@ -2045,44 +2040,49 @@ function openAdmit(a, root){
           mergeAdmit(r); admitDone('Learner admitted', escapeHtml(a.name) + ' is now in <b>' + escapeHtml(a.apply_grade) + '</b> · fee ' + fmtMoney(FEE[c])); EXT.admissions(root);
         }catch(e){ $('aGo').disabled = false; bad(errMsg(e)); } }; }); }
 
-/* ======================= SCHOOL FEES & LEVIES: installments ======================= */
+/* ======================= SCHOOL FEES: admission, PTA support, exams, activity ======================= */
 let fxTab = 'admission', fxQ = '', fxSt = 'all', fxCl = '', fxSort = 'name', fxLim = 100, fxT = null;
+const FEE_NOTE = {admission:'', pta:'PTA Support: Grade 7 to 9 KSh 2,000 &middot; Grade 1 to 6 KSh 1,500 per term', exam:'Exams: KSh 300 per term for every learner', activity:'Activity: KSh 200 per year for every learner'};
+const termSel = (id, v) => '<select id="' + id + '">' + ['T1', 'T2', 'T3'].map(t => '<option value="' + t + '"' + (t === v ? ' selected' : '') + '>Term ' + t[1] + '</option>').join('') + '</select>';
 EXT.finance = root => {
-  const T = fxTab, t = tot(T), q = fxQ.toLowerCase(), pct = t.b ? Math.round(t.p / t.b * 100) : 0;
-  const base = ALL().map(l => { const x = bal(l.id, T); return Object.assign({l, s:stOf(x)}, x); }).filter(x => x.b > 0);
+  const T = fxTab, per = perOf(T), t = tot(T, per), q = fxQ.toLowerCase(), pct = t.b ? Math.round(t.p / t.b * 100) : 0;
+  const base = ALL().map(l => { const x = bal(l.id, T, per); return Object.assign({l, s:stOf(x)}, x); }).filter(x => x.b > 0);
   const classes = Array.from(new Set(base.map(x => x.l.klass).filter(Boolean))).sort((a, b) => String(a).localeCompare(String(b), undefined, {numeric:true}));
   const list = base.filter(x => (fxSt === 'all' || x.s === fxSt) && (!fxCl || x.l.klass === fxCl) && (!q || x.l.name.toLowerCase().includes(q) || String(x.l.adm).includes(q)));
   list.sort(fxSort === 'bal' ? (a, b) => b.r - a.r : (a, b) => String(a.l.name).localeCompare(String(b.l.name)));
   const shown = list.slice(0, fxLim), sc = (k, label, n) => '<div class="stat-card fx-stat' + (fxSt === k ? ' on' : '') + '" data-st="' + k + '"><div class="label">' + label + '</div><div class="value">' + n + '</div>' + chip(k) + '</div>';
-  root.innerHTML = '<div class="tabs"><button data-t="admission" class="' + (T === 'admission' ? 'active' : '') + '">Admission Fee</button><button data-t="levy" class="' + (T === 'levy' ? 'active' : '') + '">Building Levy</button></div>' +
+  const periodBar = T === 'admission' ? '' : '<div class="search-row" style="align-items:flex-end"><div class="field" style="margin:0;max-width:120px"><label>Year</label><input type="number" id="fxY" value="' + escapeHtml(yrOf()) + '"></div>' + (T === 'activity' ? '' : '<div class="field" style="margin:0;max-width:140px"><label>Term</label>' + termSel('fxTm', fxTerm || curT()) + '</div>') + '<button class="btn btn-primary btn-sm" id="fxBill">Bill all learners</button></div><div class="helptext" style="margin:8px 0 12px">' + FEE_NOTE[T] + '. Showing <b>' + escapeHtml(perLab(T, per)) + '</b>. Run &ldquo;Bill all learners&rdquo; once for each period (and again after admitting new learners: anyone already billed is skipped).</div>';
+  root.innerHTML = '<div class="tabs">' + Object.keys(ACC).map(k => '<button data-t="' + k + '" class="' + (T === k ? 'active' : '') + '">' + ACC[k] + '</button>').join('') + '</div>' + periodBar +
     '<div class="grid cols-3" style="margin-bottom:12px"><div class="stat-card"><div class="label">Billed</div><div class="value">' + fmtMoney(t.b) + '</div></div><div class="stat-card"><div class="label">Collected &middot; ' + pct + '%</div><div class="value">' + fmtMoney(t.p) + '</div><div class="fx-mini"><i class="' + (pct >= 100 ? 'g' : pct > 0 ? 'y' : 'r') + '" style="width:' + pct + '%"></i></div></div><div class="stat-card"><div class="label">Outstanding</div><div class="value">' + fmtMoney(t.r) + '</div></div></div>' +
     '<div class="grid cols-3" style="margin-bottom:16px">' + sc('Paid', 'Fully paid', t.paid) + sc('Partial', 'Partly paid (installments)', t.part) + sc('Not paid', 'Not paid', t.none) + '</div>' +
-    '<div class="panel"><div class="panel-head"><h3>' + ACC[T] + ' accounts</h3>' + (T === 'levy' ? '<button class="btn btn-primary btn-sm" id="fxBill">Bill levy in bulk</button>' : '') + '</div>' +
+    '<div class="panel"><div class="panel-head"><h3>' + ACC[T] + ' accounts' + (per ? ' &middot; ' + escapeHtml(perLab(T, per)) : '') + '</h3></div>' +
     '<div class="tabs"><button data-st="all" class="' + (fxSt === 'all' ? 'active' : '') + '">All (' + base.length + ')</button><button data-st="Paid" class="' + (fxSt === 'Paid' ? 'active' : '') + '">Paid (' + t.paid + ')</button><button data-st="Partial" class="' + (fxSt === 'Partial' ? 'active' : '') + '">Partial (' + t.part + ')</button><button data-st="Not paid" class="' + (fxSt === 'Not paid' ? 'active' : '') + '">Not paid (' + t.none + ')</button></div>' +
     '<div class="search-row"><input type="search" class="grow" id="fxQ" placeholder="Search learner or admission no." value="' + escapeHtml(fxQ) + '"><select id="fxC"><option value="">All classes</option>' + classes.map(c => '<option' + (c === fxCl ? ' selected' : '') + '>' + escapeHtml(c) + '</option>').join('') + '</select><select id="fxS"><option value="name"' + (fxSort === 'name' ? ' selected' : '') + '>Sort: name</option><option value="bal"' + (fxSort === 'bal' ? ' selected' : '') + '>Sort: highest balance</option></select></div>' +
     tbl(['Learner', 'Class', 'Billed', 'Paid', 'Balance', 'Status', ''], shown.map(x => [escapeHtml(x.l.name) + '<div class="helptext">Adm ' + escapeHtml(x.l.adm) + '</div>', escapeHtml(x.l.klass || ''), fmtMoney(x.b), fmtMoney(x.p) + '<div class="helptext">' + x.n + ' payment' + (x.n === 1 ? '' : 's') + (x.last ? ' &middot; last ' + x.last : '') + '</div>', '<b>' + fmtMoney(x.r) + '</b>', chip(x.s) + mini(x),
       (x.r > 0 ? '<button class="btn btn-primary btn-sm" data-pay="' + x.l.id + '">Update payment</button> ' : '') + '<button class="btn btn-ghost btn-sm" data-hist="' + x.l.id + '">History</button>'])) +
-    (list.length ? '' : '<div class="helptext" style="padding:14px">No learners match this filter.</div>') +
+    (list.length ? '' : '<div class="helptext" style="padding:14px">' + (base.length ? 'No learners match this filter.' : (T === 'admission' ? 'No admission fees billed yet.' : 'Nobody is billed for this period yet. Press &ldquo;Bill all learners&rdquo; above.')) + '</div>') +
     (list.length > shown.length ? '<div style="text-align:center;margin-top:12px"><button class="btn btn-ghost btn-sm" id="fxMore">Show more (' + (list.length - shown.length) + ' left)</button></div>' : '') + '</div>';
   root.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { fxTab = b.dataset.t; fxSt = 'all'; fxCl = ''; fxLim = 100; EXT.finance(root); });
   root.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { fxSt = fxSt === b.dataset.st ? 'all' : b.dataset.st; fxLim = 100; EXT.finance(root); });
   $('fxQ').oninput = e => { fxQ = e.target.value; fxLim = 100; clearTimeout(fxT); fxT = setTimeout(() => { EXT.finance(root); const i = $('fxQ'); if(i){ i.focus(); i.setSelectionRange(fxQ.length, fxQ.length); } }, 180); };
   $('fxC').onchange = e => { fxCl = e.target.value; fxLim = 100; EXT.finance(root); };
   $('fxS').onchange = e => { fxSort = e.target.value; EXT.finance(root); };
+  if($('fxY')) $('fxY').onchange = e => { fxYear = e.target.value.trim(); EXT.finance(root); };
+  if($('fxTm')) $('fxTm').onchange = e => { fxTerm = e.target.value; EXT.finance(root); };
   if($('fxMore')) $('fxMore').onclick = () => { fxLim += 100; EXT.finance(root); };
   root.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => openFinPay(b.dataset.pay, T, root));
   root.querySelectorAll('[data-hist]').forEach(b => b.onclick = () => openFinHist(b.dataset.hist, T, root));
-  if($('fxBill')) $('fxBill').onclick = () => openModal('<h3>Bill building levy</h3><div class="field-row"><div class="field"><label>Academic year</label><input type="text" id="lY" value="' + escapeHtml(FX.s.academic_year) + '"></div><div class="field"><label>Amount per learner (KSh)</label><input type="number" id="lA" value="' + (FX.s.levy_amount || 3750) + '"></div></div><div class="helptext">Bills every active learner. Learners already billed for this year are skipped, so nobody is billed twice.</div><div class="modal-actions"><button class="btn btn-ghost" id="lNo">Cancel</button><button class="btn btn-primary" id="lGo">Bill all</button></div>', () => {
+  if($('fxBill')) $('fxBill').onclick = () => openModal('<h3>Bill ' + ACC[T] + '</h3><p>This bills <b>every active learner</b> for <b>' + escapeHtml(perLab(T, per)) + '</b>.</p><div class="helptext">' + FEE_NOTE[T] + '. Learners already billed for this period are skipped, so nobody is billed twice. Run it again after admitting new learners.' + (T === 'pta' ? ' Learners in PP1/PP2 have no PTA fee and are skipped.' : '') + '</div><div class="modal-actions"><button class="btn btn-ghost" id="lNo">Cancel</button><button class="btn btn-primary" id="lGo">Bill all</button></div>', () => {
     $('lNo').onclick = closeModal;
-    $('lGo').onclick = guard(async () => { const r = await api('billLevy', {year:val('lY'), amount:val('lA')}); closeModal(); (r.bills || []).forEach(b => FX.b.push(b)); FX.s.levy_amount = r.levy_amount; ixReset(); toast(r.billed + ' billed · ' + r.skipped + ' already billed'); EXT.finance(root); }); }); };
+    $('lGo').onclick = guard(async () => { const r = await api('billFees', {account:T, year:yrOf(), term:(fxTerm || curT())}); closeModal(); (r.bills || []).forEach(b => FX.b.push(b)); ixReset(); toast(r.billed + ' billed · ' + r.skipped + ' already billed' + (r.no_grade ? ' · ' + r.no_grade + ' skipped (no PTA grade)' : '')); EXT.finance(root); }); }); };
 
 /* Update payment: add the next installment against the learner's bill.
    Fields are found with data-q attributes (never ids) so they cannot clash with, or be cached from, any other form in the app. */
 const Q = k => { const n = document.querySelectorAll('[data-q="' + k + '"]'); return n[n.length - 1]; };
 const amt = v => { const n = Number(String(v == null ? '' : v).replace(/[^0-9.]/g, '')); return isFinite(n) ? n : 0; };   /* accepts 2000, 2,000, "KSh 2000" */
 function openFinPay(id, acc, root){
-  const l = findLearner(id), x0 = bal(id, acc);
-  openModal('<h3>Update payment &middot; ' + ACC[acc] + '</h3><p><b>' + escapeHtml(l.name) + '</b> &middot; ' + escapeHtml(l.klass || '') + ' &middot; Adm ' + escapeHtml(l.adm) + '</p>' +
+  const l = findLearner(id), x0 = bal(id, acc, perOf(acc));
+  openModal('<h3>Update payment &middot; ' + ACC[acc] + (perOf(acc) ? ' &middot; ' + escapeHtml(perLab(acc, perOf(acc))) : '') + '</h3><p><b>' + escapeHtml(l.name) + '</b> &middot; ' + escapeHtml(l.klass || '') + ' &middot; Adm ' + escapeHtml(l.adm) + '</p>' +
     '<div class="grid cols-3" style="margin:10px 0"><div class="stat-card"><div class="label">Billed</div><div class="value" style="font-size:18px">' + fmtMoney(x0.b) + '</div></div><div class="stat-card"><div class="label">Paid so far</div><div class="value" style="font-size:18px">' + fmtMoney(x0.p) + '</div></div><div class="stat-card"><div class="label">Balance</div><div class="value" style="font-size:18px">' + fmtMoney(x0.r) + '</div></div></div>' +
     '<div style="margin-bottom:12px">' + chip(stOf(x0)) + ' <span class="helptext">' + x0.n + ' payment' + (x0.n === 1 ? '' : 's') + ' so far</span>' + mini(x0) + '</div>' +
     '<div class="field"><label>Amount received now (KSh)</label><input type="text" inputmode="numeric" autocomplete="off" data-q="amt" placeholder="e.g. 2000"></div><div style="margin:-6px 0 10px"><button class="btn btn-ghost btn-sm" data-q="full">Pay full balance (' + fmtMoney(x0.r) + ')</button></div>' +
@@ -2092,30 +2092,30 @@ function openFinPay(id, acc, root){
     '<div class="fx-msg bad" data-q="err" style="display:none"></div>' +
     '<div class="modal-actions"><button class="btn btn-ghost" data-q="no">Cancel</button><button class="btn btn-primary" data-q="go">Record payment</button></div>', () => {
     const A = Q('amt'), P = Q('prev'), E = Q('err'), G = Q('go');
-    const upd = () => { const x = bal(id, acc), a = amt(A.value), after = x.r - a, s = after <= 0 ? 'Paid' : (x.p + a) > 0 ? 'Partial' : 'Not paid';
+    const upd = () => { const x = bal(id, acc, perOf(acc)), a = amt(A.value), after = x.r - a, s = after <= 0 ? 'Paid' : (x.p + a) > 0 ? 'Partial' : 'Not paid';
       P.innerHTML = a > 0 ? (a > x.r + 0.5 ? '<span style="color:#b3452b">You entered ' + fmtMoney(a) + ' but the balance is only ' + fmtMoney(x.r) + '</span>' : 'Balance after this payment: <b>' + fmtMoney(after) + '</b> ' + chip(s)) : ''; };
-    A.oninput = upd; Q('full').onclick = () => { A.value = bal(id, acc).r; upd(); }; Q('no').onclick = closeModal;
+    A.oninput = upd; Q('full').onclick = () => { A.value = bal(id, acc, perOf(acc)).r; upd(); }; Q('no').onclick = closeModal;
     const bad = m => { E.textContent = m; E.style.display = 'block'; };
     G.onclick = async () => {
-      const x = bal(id, acc), a = amt(A.value); E.style.display = 'none';
+      const x = bal(id, acc, perOf(acc)), a = amt(A.value); E.style.display = 'none';
       if(!(a > 0)) return bad('Enter the amount received.');
       if(a > x.r + 0.5) return bad('You entered ' + fmtMoney(a) + ' but the balance is only ' + fmtMoney(x.r) + '.');
       G.disabled = true;
-      try{ const r = await api('finPayment', {learner_id:id, account:acc, amount:a, ref:Q('ref').value.trim(), date:Q('date').value, note:Q('note').value.trim()}, true);
+      try{ const r = await api('finPayment', {learner_id:id, account:acc, period:perOf(acc), amount:a, ref:Q('ref').value.trim(), date:Q('date').value, note:Q('note').value.trim()}, true);
         if(!r || !r.payment) throw new Error('The server returned nothing. Check finPayment in Code.gs and that the web app was redeployed.');
         FX.f.push(r.payment); ixReset(); payDone(l, acc, r.payment); EXT.finance(root);
       }catch(e){ G.disabled = false; bad(errMsg(e)); } }; }); }
 
 function payDone(l, acc, p){
-  const x = bal(l.id, acc), s = stOf(x); closeModal();
+  const x = bal(l.id, acc, p.period || ''), s = stOf(x); closeModal();
   openModal('<div class="fx-center">' + tick(s === 'Paid' ? '#2e7d4f' : '#e0a500') + '<h3 style="margin-top:8px">Payment recorded</h3><p><b>' + fmtMoney(p.amount) + '</b> received for ' + escapeHtml(l.name) + '</p><p>Paid ' + fmtMoney(x.p) + ' of ' + fmtMoney(x.b) + ' &middot; Balance <b>' + fmtMoney(x.r) + '</b></p><p>' + chip(s) + '</p></div><div class="modal-actions"><button class="btn btn-ghost" id="rcP">Print receipt</button><button class="btn btn-primary" id="rcX">Close</button></div>', () => {
     $('rcX').onclick = closeModal;
-    $('rcP').onclick = () => doPrint('<div class="learner-print-sheet" style="max-width:480px"><h1>' + escapeHtml(STATE.settings.school_name) + '</h1><h2>Payment receipt</h2>' + tbl(['Item', 'Detail'], [['Learner', escapeHtml(l.name)], ['Adm no.', escapeHtml(l.adm)], ['Class', escapeHtml(l.klass || '')], ['Account', ACC[acc]], ['Date', escapeHtml(String(p.date).slice(0, 10))], ['Reference', escapeHtml(p.ref || '—')], ['Amount received', fmtMoney(p.amount)], ['Total billed', fmtMoney(x.b)], ['Total paid to date', fmtMoney(x.p)], ['Balance', fmtMoney(x.r)], ['Status', s]]) + '<p>Received by: ' + escapeHtml(p.recorded_by || D.name) + '</p></div>'); }); }
+    $('rcP').onclick = () => doPrint('<div class="learner-print-sheet" style="max-width:480px"><h1>' + escapeHtml(STATE.settings.school_name) + '</h1><h2>Payment receipt</h2>' + tbl(['Item', 'Detail'], [['Learner', escapeHtml(l.name)], ['Adm no.', escapeHtml(l.adm)], ['Class', escapeHtml(l.klass || '')], ['Account', ACC[acc]], ['Period', escapeHtml(perLab(acc, p.period) || '—')], ['Date', escapeHtml(String(p.date).slice(0, 10))], ['Reference', escapeHtml(p.ref || '—')], ['Amount received', fmtMoney(p.amount)], ['Total billed', fmtMoney(x.b)], ['Total paid to date', fmtMoney(x.p)], ['Balance', fmtMoney(x.r)], ['Status', s]]) + '<p>Received by: ' + escapeHtml(p.recorded_by || D.name) + '</p></div>'); }); }
 
 /* Payment history with Edit / Void for correcting a wrong entry */
 function openFinHist(id, acc, root){
-  const l = findLearner(id), x = bal(id, acc), s = stOf(x), ps = FX.f.filter(p => p.learner_id === id && p.account === acc).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.created_at).localeCompare(String(b.created_at)));
-  openModal('<h3>Payment history &middot; ' + ACC[acc] + '</h3><p><b>' + escapeHtml(l.name) + '</b> &middot; ' + escapeHtml(l.klass || '') + '</p><div style="margin:8px 0 12px">' + chip(s) + ' <span class="helptext">Billed ' + fmtMoney(x.b) + ' &middot; Paid ' + fmtMoney(x.p) + ' &middot; Balance ' + fmtMoney(x.r) + '</span>' + mini(x) + '</div>' +
+  const l = findLearner(id), x = bal(id, acc, perOf(acc)), s = stOf(x), ps = FX.f.filter(p => p.learner_id === id && p.account === acc && String(p.period || '') === perOf(acc)).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.created_at).localeCompare(String(b.created_at)));
+  openModal('<h3>Payment history &middot; ' + ACC[acc] + (perOf(acc) ? ' &middot; ' + escapeHtml(perLab(acc, perOf(acc))) : '') + '</h3><p><b>' + escapeHtml(l.name) + '</b> &middot; ' + escapeHtml(l.klass || '') + '</p><div style="margin:8px 0 12px">' + chip(s) + ' <span class="helptext">Billed ' + fmtMoney(x.b) + ' &middot; Paid ' + fmtMoney(x.p) + ' &middot; Balance ' + fmtMoney(x.r) + '</span>' + mini(x) + '</div>' +
     (ps.length ? tbl(['#', 'Date', 'Reference', 'Amount', 'By', 'Note', ''], ps.map((p, i) => [i + 1, escapeHtml(String(p.date).slice(0, 10)), escapeHtml(p.ref || '—'), p.status === 'Voided' ? '<s>' + fmtMoney(p.amount) + '</s> <span class="fx-chip r">Voided</span>' : fmtMoney(p.amount), escapeHtml(p.recorded_by || ''), escapeHtml(p.note || ''), p.status === 'Voided' ? '' : '<button class="btn btn-ghost btn-sm" data-ed="' + p.id + '">Edit</button> <button class="btn btn-danger btn-sm" data-vd="' + p.id + '">Void</button>'])) : '<div class="helptext">No payments recorded yet.</div>') +
     '<div class="modal-actions"><button class="btn btn-ghost" id="hX">Close</button>' + (x.r > 0 ? '<button class="btn btn-primary" id="hP">Update payment</button>' : '') + '</div>', () => {
     $('hX').onclick = closeModal; if($('hP')) $('hP').onclick = () => openFinPay(id, acc, root);
@@ -2123,7 +2123,7 @@ function openFinHist(id, acc, root){
     document.querySelectorAll('[data-vd]').forEach(b => b.onclick = () => openFinVoid(FX.f.find(p => p.id === b.dataset.vd), acc, root)); }); }
 
 function openFinEdit(p, acc, root){
-  const l = findLearner(p.learner_id), x = bal(p.learner_id, acc), max = x.r + Number(p.amount);
+  const l = findLearner(p.learner_id), x = bal(p.learner_id, acc, p.period || ''), max = x.r + Number(p.amount);
   openModal('<h3>Edit payment</h3><p>' + escapeHtml(l.name) + ' &middot; the most this payment can be is <b>' + fmtMoney(max) + '</b></p>' +
     '<div class="field"><label>Amount (KSh)</label><input type="text" inputmode="numeric" data-q="eamt" value="' + Number(p.amount) + '"></div><div class="field-row"><div class="field"><label>Reference</label><input type="text" data-q="eref" value="' + escapeHtml(p.ref || '') + '"></div><div class="field"><label>Date</label><input type="date" data-q="edate" value="' + escapeHtml(String(p.date).slice(0, 10)) + '"></div></div><div class="field"><label>Note</label><input type="text" data-q="enote" value="' + escapeHtml(p.note || '') + '"></div>' +
     '<div class="fx-msg bad" data-q="eerr" style="display:none"></div><div class="modal-actions"><button class="btn btn-ghost" data-q="eno">Back</button><button class="btn btn-primary" data-q="ego">Save changes</button></div>', () => {
@@ -2152,63 +2152,178 @@ function openFinVoid(p, acc, root){
 const _olp = window.openLearnerProfile;
 window.openLearnerProfile = function(id){
   _olp(id); if(!isAdmin()) return; const l = findLearner(id), act = document.querySelector('#modalRoot .modal-actions'); if(!act) return;
-  const r = a => { const x = bal(id, a); return [ACC[a], fmtMoney(x.b), fmtMoney(x.p), fmtMoney(x.r), x.b > 0 ? chip(stOf(x)) : '—']; };
-  act.insertAdjacentHTML('beforebegin', '<h4 style="margin-top:14px;font-size:14px">Financial records (separate accounts)</h4>' + tbl(['Account', 'Billed', 'Paid', 'Balance', 'Status'], [r('admission'), r('levy'), ['Lunch Program', '—', fmtMoney(l.balance), daysCov(l.balance, rateOn(todayISO())), '']])); };
+  const r = a => { const x = bal(id, a, perOf(a)); return [ACC[a] + (perOf(a) ? ' (' + perLab(a, perOf(a)) + ')' : ''), fmtMoney(x.b), fmtMoney(x.p), fmtMoney(x.r), x.b > 0 ? chip(stOf(x)) : '—']; };
+  act.insertAdjacentHTML('beforebegin', '<h4 style="margin-top:14px;font-size:14px">Financial records (separate accounts, ' + escapeHtml(perLab('pta', perOf('pta'))) + ')</h4>' + tbl(['Account', 'Billed', 'Paid', 'Balance', 'Status'], [r('admission'), r('pta'), r('exam'), r('activity'), ['Lunch Program', '—', fmtMoney(l.balance), daysCov(l.balance, rateOn(todayISO())), '']])); };
 
-/* ---- dashboard additions ---- */
+/* ======================= REMEDIAL: teachers' portal ONLY (the admin never loads or sees it) ======================= */
+let rmMonth = '', rmSt = 'all', rmCl = '', rmQ = '', rmLim = 100, rmT = null;
+const REMR = () => (D.fees && D.fees.remedial) || {jss:700, primary:500};
+const lvl = k => { const m = gKey(k).match(/^grade(\d+)$/); if(!m) return ''; const n = +m[1]; return n >= 1 && n <= 6 ? 'primary' : n >= 7 && n <= 9 ? 'jss' : ''; };
+const mLab = m => new Date(m + '-01T00:00:00').toLocaleDateString('en-GB', {month:'long', year:'numeric'});
+const byName = (a, b) => String(a.klass || '').localeCompare(String(b.klass || ''), undefined, {numeric:true}) || String(a.name).localeCompare(String(b.name));
+function rmRows(m){
+  const mp = {}, R = REMR(); (D.rem || []).forEach(p => { if(p.status === 'Voided' || String(p.period) !== m) return; const e = mp[p.learner_id] || (mp[p.learner_id] = {p:0, n:0, last:''}); e.p += Number(p.amount); e.n++; const d = String(p.date).slice(0, 10); if(d > e.last) e.last = d; });
+  return STATE.learners.map(l => { const lv = lvl(l.klass); if(!lv) return null; const e = mp[l.id] || {p:0, n:0, last:''}, x = {b:R[lv], p:e.p, r:R[lv] - e.p, n:e.n, last:e.last}; return Object.assign({l, s:stOf(x)}, x); }).filter(Boolean); }
+const rmSum = all => all.reduce((z, x) => { z.b += x.b; z.p += x.p; z.r += Math.max(x.r, 0); z[x.s === 'Paid' ? 'paid' : x.s === 'Partial' ? 'part' : 'none']++; return z; }, {b:0, p:0, r:0, paid:0, part:0, none:0});
+EXT.remedial = root => {
+  const m = rmMonth || (rmMonth = todayISO().slice(0, 7)), all = rmRows(m), Z = rmSum(all), pct = Z.b ? Math.round(Z.p / Z.b * 100) : 0, R = REMR(), q = rmQ.toLowerCase();
+  const classes = Array.from(new Set(all.map(x => x.l.klass).filter(Boolean))).sort((a, b) => String(a).localeCompare(String(b), undefined, {numeric:true}));
+  const list = all.filter(x => (rmSt === 'all' || x.s === rmSt) && (!rmCl || x.l.klass === rmCl) && (!q || x.l.name.toLowerCase().includes(q) || String(x.l.adm).includes(q))).sort((a, b) => byName(a.l, b.l)), shown = list.slice(0, rmLim);
+  const sc = (k, label, n) => '<div class="stat-card fx-stat' + (rmSt === k ? ' on' : '') + '" data-rs="' + k + '"><div class="label">' + label + '</div><div class="value">' + n + '</div>' + chip(k) + '</div>';
+  root.innerHTML = '<div class="panel"><div class="panel-head"><h3>Remedial &middot; ' + escapeHtml(mLab(m)) + '</h3><span class="tag gold">Grade 7-9: ' + fmtMoney(R.jss) + ' &middot; Grade 1-6: ' + fmtMoney(R.primary) + ' per month</span></div>' +
+    '<div class="search-row" style="align-items:flex-end"><div class="field" style="margin:0"><label>Month</label><input type="month" id="rmM" value="' + m + '"></div><select id="rmC"><option value="">All my classes</option>' + classes.map(c => '<option' + (c === rmCl ? ' selected' : '') + '>' + escapeHtml(c) + '</option>').join('') + '</select><input type="search" class="grow" id="rmQ" placeholder="Search learner or admission no." value="' + escapeHtml(rmQ) + '"></div></div>' +
+    '<div class="grid cols-3" style="margin-bottom:12px"><div class="stat-card"><div class="label">Expected</div><div class="value">' + fmtMoney(Z.b) + '</div></div><div class="stat-card"><div class="label">Collected &middot; ' + pct + '%</div><div class="value">' + fmtMoney(Z.p) + '</div><div class="fx-mini"><i class="' + (pct >= 100 ? 'g' : pct > 0 ? 'y' : 'r') + '" style="width:' + pct + '%"></i></div></div><div class="stat-card"><div class="label">Outstanding</div><div class="value">' + fmtMoney(Z.r) + '</div></div></div>' +
+    '<div class="grid cols-3" style="margin-bottom:16px">' + sc('Paid', 'Fully paid', Z.paid) + sc('Partial', 'Partly paid', Z.part) + sc('Not paid', 'Not paid', Z.none) + '</div>' +
+    '<div class="panel"><div class="panel-head"><h3>Learners (' + list.length + ')</h3></div>' + tbl(['Learner', 'Class', 'Due', 'Paid', 'Balance', 'Status', ''], shown.map(x => [escapeHtml(x.l.name) + '<div class="helptext">Adm ' + escapeHtml(x.l.adm) + '</div>', escapeHtml(x.l.klass || ''), fmtMoney(x.b), fmtMoney(x.p) + '<div class="helptext">' + x.n + ' payment' + (x.n === 1 ? '' : 's') + (x.last ? ' &middot; last ' + x.last : '') + '</div>', '<b>' + fmtMoney(Math.max(x.r, 0)) + '</b>', chip(x.s) + mini(x),
+      (x.r > 0 ? '<button class="btn btn-primary btn-sm" data-rp="' + x.l.id + '">Record payment</button> ' : '') + '<button class="btn btn-ghost btn-sm" data-rh="' + x.l.id + '">History</button>'])) +
+    (all.length ? '' : '<div class="helptext" style="padding:14px">No Grade 1 to Grade 9 learners in your classes.</div>') + (list.length > shown.length ? '<div style="text-align:center;margin-top:12px"><button class="btn btn-ghost btn-sm" id="rmMore">Show more (' + (list.length - shown.length) + ' left)</button></div>' : '') + '</div>';
+  $('rmM').onchange = e => { if(e.target.value){ rmMonth = e.target.value; rmLim = 100; EXT.remedial(root); } };
+  $('rmC').onchange = e => { rmCl = e.target.value; rmLim = 100; EXT.remedial(root); };
+  $('rmQ').oninput = e => { rmQ = e.target.value; rmLim = 100; clearTimeout(rmT); rmT = setTimeout(() => { EXT.remedial(root); const i = $('rmQ'); if(i){ i.focus(); i.setSelectionRange(rmQ.length, rmQ.length); } }, 180); };
+  root.querySelectorAll('[data-rs]').forEach(b => b.onclick = () => { rmSt = rmSt === b.dataset.rs ? 'all' : b.dataset.rs; rmLim = 100; EXT.remedial(root); });
+  if($('rmMore')) $('rmMore').onclick = () => { rmLim += 100; EXT.remedial(root); };
+  root.querySelectorAll('[data-rp]').forEach(b => b.onclick = () => openRmPay(b.dataset.rp, root));
+  root.querySelectorAll('[data-rh]').forEach(b => b.onclick = () => openRmHist(b.dataset.rh, root)); };
+
+function openRmPay(id, root){
+  const l = findLearner(id), m = rmMonth, x0 = rmRows(m).find(x => x.l.id === id); if(!x0) return;
+  openModal('<h3>Remedial payment &middot; ' + escapeHtml(mLab(m)) + '</h3><p><b>' + escapeHtml(l.name) + '</b> &middot; ' + escapeHtml(l.klass || '') + ' &middot; Adm ' + escapeHtml(l.adm) + '</p>' +
+    '<div class="grid cols-3" style="margin:10px 0"><div class="stat-card"><div class="label">Due</div><div class="value" style="font-size:18px">' + fmtMoney(x0.b) + '</div></div><div class="stat-card"><div class="label">Paid so far</div><div class="value" style="font-size:18px">' + fmtMoney(x0.p) + '</div></div><div class="stat-card"><div class="label">Balance</div><div class="value" style="font-size:18px">' + fmtMoney(x0.r) + '</div></div></div>' +
+    '<div style="margin-bottom:12px">' + chip(x0.s) + mini(x0) + '</div>' +
+    '<div class="field"><label>Amount received now (KSh)</label><input type="text" inputmode="numeric" autocomplete="off" data-q="ramt" placeholder="e.g. 500"></div><div style="margin:-6px 0 10px"><button class="btn btn-ghost btn-sm" data-q="rfull">Pay full balance (' + fmtMoney(x0.r) + ')</button></div><div class="helptext" data-q="rprev" style="margin-bottom:10px"></div>' +
+    '<div class="field-row"><div class="field"><label>Reference (M-Pesa code, optional)</label><input type="text" data-q="rref"></div><div class="field"><label>Date</label><input type="date" data-q="rdate" value="' + todayISO() + '"></div></div>' +
+    '<div class="field"><label>Note (optional)</label><input type="text" data-q="rnote"></div><div class="fx-msg bad" data-q="rerr" style="display:none"></div>' +
+    '<div class="modal-actions"><button class="btn btn-ghost" data-q="rno">Cancel</button><button class="btn btn-primary" data-q="rgo">Record payment</button></div>', () => {
+    const A = Q('ramt'), P = Q('rprev'), E = Q('rerr'), G = Q('rgo'), bad = t => { E.textContent = t; E.style.display = 'block'; };
+    A.oninput = () => { const a = amt(A.value), after = x0.r - a; P.innerHTML = a > 0 ? (a > x0.r + 0.5 ? '<span style="color:#b3452b">Only ' + fmtMoney(x0.r) + ' is outstanding</span>' : 'Balance after this payment: <b>' + fmtMoney(after) + '</b>') : ''; };
+    Q('rfull').onclick = () => { A.value = x0.r; A.oninput(); }; Q('rno').onclick = closeModal;
+    G.onclick = async () => { const a = amt(A.value); E.style.display = 'none';
+      if(!(a > 0)) return bad('Enter the amount received.'); if(a > x0.r + 0.5) return bad('Only ' + fmtMoney(x0.r) + ' is outstanding for this month.');
+      G.disabled = true;
+      try{ const r = await api('remedialPayment', {learner_id:id, month:m, amount:a, ref:Q('rref').value.trim(), date:Q('rdate').value, note:Q('rnote').value.trim()}, true);
+        if(!r || !r.payment) throw new Error('The server returned nothing. Check that the latest Code.gs is deployed as a new version.');
+        (D.rem = D.rem || []).push(r.payment); saveCache(); rmDone(l, r.payment); EXT.remedial(root);
+      }catch(e){ G.disabled = false; bad(errMsg(e)); } }; }); }
+function rmDone(l, p){
+  const x = rmRows(p.period).find(z => z.l.id === l.id) || {b:0, p:0, r:0, s:''}; closeModal();
+  openModal('<div class="fx-center">' + tick(x.s === 'Paid' ? '#2e7d4f' : '#e0a500') + '<h3 style="margin-top:8px">Remedial payment recorded</h3><p><b>' + fmtMoney(p.amount) + '</b> received for ' + escapeHtml(l.name) + '</p><p>Paid ' + fmtMoney(x.p) + ' of ' + fmtMoney(x.b) + ' &middot; Balance <b>' + fmtMoney(Math.max(x.r, 0)) + '</b></p><p>' + chip(x.s) + '</p></div><div class="modal-actions"><button class="btn btn-ghost" id="rcP">Print receipt</button><button class="btn btn-primary" id="rcX">Close</button></div>', () => {
+    $('rcX').onclick = closeModal;
+    $('rcP').onclick = () => doPrint('<div class="learner-print-sheet" style="max-width:480px"><h1>' + escapeHtml(STATE.settings.school_name) + '</h1><h2>Remedial payment receipt</h2>' + tbl(['Item', 'Detail'], [['Learner', escapeHtml(l.name)], ['Adm no.', escapeHtml(l.adm)], ['Class', escapeHtml(l.klass || '')], ['Month', escapeHtml(mLab(p.period))], ['Date', escapeHtml(String(p.date).slice(0, 10))], ['Reference', escapeHtml(p.ref || '—')], ['Amount received', fmtMoney(p.amount)], ['Total due', fmtMoney(x.b)], ['Paid to date', fmtMoney(x.p)], ['Balance', fmtMoney(Math.max(x.r, 0))], ['Status', x.s]]) + '<p>Received by: ' + escapeHtml(p.recorded_by || D.name) + '</p></div>'); }); }
+function openRmHist(id, root){
+  const l = findLearner(id), m = rmMonth, x = rmRows(m).find(z => z.l.id === id) || {b:0, p:0, r:0, s:''}, ps = (D.rem || []).filter(p => p.learner_id === id && String(p.period) === m).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.created_at).localeCompare(String(b.created_at)));
+  openModal('<h3>Remedial history &middot; ' + escapeHtml(mLab(m)) + '</h3><p><b>' + escapeHtml(l.name) + '</b> &middot; ' + escapeHtml(l.klass || '') + '</p><div style="margin:8px 0 12px">' + chip(x.s) + ' <span class="helptext">Due ' + fmtMoney(x.b) + ' &middot; Paid ' + fmtMoney(x.p) + ' &middot; Balance ' + fmtMoney(Math.max(x.r, 0)) + '</span>' + mini(x) + '</div>' +
+    (ps.length ? tbl(['#', 'Date', 'Reference', 'Amount', 'Note', ''], ps.map((p, i) => [i + 1, escapeHtml(String(p.date).slice(0, 10)), escapeHtml(p.ref || '—'), p.status === 'Voided' ? '<s>' + fmtMoney(p.amount) + '</s> <span class="fx-chip r">Voided</span>' : fmtMoney(p.amount), escapeHtml(p.note || ''), p.status === 'Voided' ? '' : '<button class="btn btn-danger btn-sm" data-vd="' + p.id + '">Void</button>'])) : '<div class="helptext">No payments recorded for this month.</div>') +
+    '<div class="modal-actions"><button class="btn btn-ghost" id="hX">Close</button>' + (x.r > 0 ? '<button class="btn btn-primary" id="hP">Record payment</button>' : '') + '</div>', () => {
+    $('hX').onclick = closeModal; if($('hP')) $('hP').onclick = () => openRmPay(id, root);
+    document.querySelectorAll('[data-vd]').forEach(b => b.onclick = () => { const p = D.rem.find(z => z.id === b.dataset.vd);
+      openModal('<h3>Void payment</h3><p>' + fmtMoney(p.amount) + (p.ref ? ' &middot; ' + escapeHtml(p.ref) : '') + ' &middot; ' + escapeHtml(String(p.date).slice(0, 10)) + '</p><div class="helptext">It stays in the records marked <b>Voided</b> and no longer counts as paid.</div><div class="field"><label>Reason (required)</label><textarea rows="3" data-q="vwhy"></textarea></div><div class="fx-msg bad" data-q="verr" style="display:none"></div><div class="modal-actions"><button class="btn btn-ghost" data-q="vno">Back</button><button class="btn btn-danger" data-q="vgo">Void payment</button></div>', () => {
+        const E = Q('verr'), G = Q('vgo'), bad = t => { E.textContent = t; E.style.display = 'block'; };
+        Q('vno').onclick = () => openRmHist(id, root);
+        G.onclick = async () => { const w = Q('vwhy').value.trim(); E.style.display = 'none'; if(!w) return bad('Enter the reason.'); G.disabled = true;
+          try{ const r = await api('voidRemedial', {id:p.id, reason:w}, true); const i = D.rem.findIndex(z => z.id === p.id); D.rem[i] = Object.assign({}, D.rem[i], r.payment); saveCache(); toast('Payment voided'); EXT.remedial(root); openRmHist(id, root);
+          }catch(e){ G.disabled = false; bad(errMsg(e)); } }; }); }); }); }
+
+/* ======================= DASHBOARD: every fee section in a nutshell ======================= */
+function lunchBy(t){ const per = t ? fee(schoolDays(t.start, t.end, t.holidays)) : 0, got = {}; if(t) D.payments.forEach(p => { if(p.status !== 'Rejected' && p.date >= t.start && p.date <= t.end) got[p.learner_id] = (got[p.learner_id] || 0) + Number(p.amount); }); return {per, got}; }
+const lunchX = (L, id) => { const p = L.got[id] || 0; return {b:L.per, p, r:Math.max(0, L.per - p), n:0, last:''}; };
+function lunchTot(){ const L = lunchBy(currentTerm()), z = {b:0, p:0, r:0, paid:0, part:0, none:0}; if(!L.per) return z; STATE.learners.forEach(l => { const x = lunchX(L, l.id), s = stOf(x); z.b += x.b; z.p += x.p; z.r += x.r; z[s === 'Paid' ? 'paid' : s === 'Partial' ? 'part' : 'none']++; }); return z; }
+const nutCard = (title, sub, t, go) => { const pct = t.b ? Math.round(t.p / t.b * 100) : 0; return '<div class="stat-card fx-stat" data-go="' + go + '"><div class="label">' + title + (sub ? ' &middot; ' + escapeHtml(sub) : '') + '</div><div class="value">' + fmtMoney(t.p) + '</div><div class="helptext">collected of ' + fmtMoney(t.b) + (t.b ? ' &middot; ' + pct + '%' : '') + '</div><div class="fx-mini"><i class="' + (pct >= 100 ? 'g' : pct > 0 ? 'y' : 'r') + '" style="width:' + pct + '%"></i></div><div style="margin-top:8px;display:flex;gap:4px;flex-wrap:wrap"><span class="fx-chip g">' + t.paid + ' paid</span><span class="fx-chip y">' + t.part + ' partial</span><span class="fx-chip r">' + t.none + ' not paid</span></div><div class="helptext" style="margin-top:6px">Outstanding <b>' + fmtMoney(t.r) + '</b></div></div>'; };
 const _rd2 = window.renderDashboard;
 window.renderDashboard = function(root){
-  _rd2(root); if(!isAdmin()) return; const A = tot('admission'), L = tot('levy'), pend = FX.a.filter(x => x.result === 'Passed' && x.status !== 'Admitted').length, g = root.querySelector('.grid.cols-4'); if(!g) return;
-  const P = A.paid + L.paid, Pt = A.part + L.part, N = A.none + L.none;
-  g.insertAdjacentHTML('afterend', '<div class="grid cols-4" style="margin-bottom:18px">' + [['Admission fees collected', A.p, 'Outstanding ' + fmtMoney(A.r)], ['Building levy collected', L.p, 'Outstanding ' + fmtMoney(L.r)], ['Passed, awaiting admission', null, pend + ' learner' + (pend === 1 ? '' : 's')], ['Academic year', null, FX.s.academic_year]].map(c => '<div class="stat-card"><div class="label">' + c[0] + '</div><div class="value">' + (c[1] === null ? c[2] : fmtMoney(c[1])) + '</div>' + (c[1] === null ? '' : '<div class="delta down">' + c[2] + '</div>') + '</div>').join('') + '</div>' +
-    '<div class="grid cols-3" style="margin-bottom:18px">' + [['Fully paid accounts', 'Paid', P], ['Partly paid accounts', 'Partial', Pt], ['Not paid accounts', 'Not paid', N]].map(c => '<div class="stat-card"><div class="label">' + c[0] + '</div><div class="value">' + c[2] + '</div>' + chip(c[1]) + '</div>').join('') + '</div>'); };
+  _rd2(root); const g = root.querySelector('.grid.cols-4'); if(!g) return;
+  if(!isAdmin()){
+    const m = todayISO().slice(0, 7), Z = rmSum(rmRows(m)); if(!Z.b) return;
+    g.insertAdjacentHTML('afterend', '<div class="grid cols-3" style="margin-bottom:18px" id="rmNut">' + nutCard('Remedial', mLab(m), Z, 'remedial') + '</div>');
+  } else {
+    const lt = currentTerm(), accs = ['admission', 'pta', 'exam', 'activity'], T = accs.map(a => tot(a, perOf(a))), Ln = lunchTot(), all = T.concat([Ln]), O = all.reduce((z, t) => { Object.keys(z).forEach(k => z[k] += t[k]); return z; }, {b:0, p:0, r:0, paid:0, part:0, none:0});
+    const pend = FX.a.filter(x => x.result === 'Passed' && x.status !== 'Admitted').length;
+    g.insertAdjacentHTML('afterend', '<div class="panel" style="margin-bottom:18px"><div class="panel-head"><h3>School fees in a nutshell</h3><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="helptext">Year</span><input type="number" id="dbY" value="' + escapeHtml(yrOf()) + '" style="width:90px">' + termSel('dbT', fxTerm || curT()) + '</div></div>' +
+      '<div class="grid cols-3">' + nutCard('Lunch Program', lt ? lt.name + ' ' + lt.year : 'no term set', Ln, 'lunch') + nutCard('Admission Fee', 'all time', T[0], 'finance|admission') + nutCard('PTA Support', perLab('pta', perOf('pta')), T[1], 'finance|pta') + nutCard('Exams', perLab('exam', perOf('exam')), T[2], 'finance|exam') + nutCard('Activity', perLab('activity', perOf('activity')), T[3], 'finance|activity') + nutCard('All sections together', '', O, 'finance|admission') + '</div>' +
+      '<div class="helptext" style="margin-top:10px">' + pend + ' passed learner' + (pend === 1 ? '' : 's') + ' awaiting admission &middot; academic year ' + escapeHtml(String(FX.s.academic_year)) + '. Tap a card to open it. Remedial is handled by the class teachers.</div></div>');
+    const rd = () => { fxYear = $('dbY').value.trim(); fxTerm = $('dbT').value; setView('dashboard'); };
+    $('dbY').onchange = rd; $('dbT').onchange = rd;
+  }
+  root.querySelectorAll('.fx-stat[data-go]').forEach(c => c.onclick = () => { const p = c.dataset.go.split('|'); if(p[1]) fxTab = p[1]; setView(p[0]); });
+  countUp(root); };
 
 /* ======================= REPORTS ======================= */
-let repMode = 'lunch', repType = 'adm', repSt = 'all', repAcc = 'all', repFrom = '', repTo = '';
-const FR = {adm:'Admission fee statement (billed, paid, balance, status)', levy:'Building levy statement (billed, paid, balance, status)', led:'Payments ledger (every installment)', cls:'Collection by class', day:'Daily collections', def:'Outstanding balances (all accounts)', int:'Interview pass list & admitted learners', prog:'Learner progression by grade', exit:'Completed / Exited Grade 9 learners'};
-const M = n => ({t:n, h:fmtMoney(n)}), S = s => s ? {t:s, h:chip(s)} : '—';
+let repMode = 'lunch', repType = 'ov', repSt = 'all', repAcc = 'admission', repFrom = '', repTo = '', repCl = '', repYr = '', repTm = '';
+const FR = {ov:'Overview: all fee sections at a glance', stm:'Fee statement: paid, partial and not paid learners', def:'Outstanding balances by learner (all sections)', cls:'Collection by class', led:'Payments ledger (every installment)', day:'Daily collections', int:'Interview pass list & admitted learners', prog:'Learner progression by grade', exit:'Completed / Exited Grade 9 learners'};
+const M = n => ({t:n, h:fmtMoney(n)}), SC = s => s ? {t:s, h:chip(s)} : '—';
 const cl = x => (x && typeof x === 'object' && x.h !== undefined) ? x.h : escapeHtml(x), pl = x => (x && typeof x === 'object' && x.t !== undefined) ? x.t : x;
 const byCls = (a, b) => String(a.klass || '').localeCompare(String(b.klass || ''), undefined, {numeric:true}) || String(a.name).localeCompare(String(b.name));
+const rYear = () => String(repYr || yrOf()), rTerm = () => repTm || fxTerm || curT();
+const rPer = a => a === 'admission' || a === 'lunch' ? '' : a === 'activity' ? rYear() : rYear() + '-' + rTerm();
+const lunchTerm = () => D.terms.find(t => String(t.year) === rYear() && (String(t.name).match(/[123]/) || [])[0] === rTerm().slice(1)) || currentTerm();
+const rLab = a => a === 'admission' ? 'all time' : a === 'lunch' ? (lunchTerm() ? lunchTerm().name + ' ' + lunchTerm().year : 'no term') : perLab(a, rPer(a));
+function acct(a){ if(a === 'lunch'){ const L = lunchBy(lunchTerm()); return id => lunchX(L, id); } const p = rPer(a); return id => bal(id, a, p); }
+const zero = () => ({b:0, p:0, r:0, paid:0, part:0, none:0});
+const addZ = (z, x, st) => { z.b += x.b; z.p += x.p; z.r += Math.max(x.r, 0); z[st === 'Paid' ? 'paid' : st === 'Partial' ? 'part' : 'none']++; };
+const pc = z => (z.b ? Math.round(z.p / z.b * 100) : 0) + '%';
+const kZ = z => [['Billed / due', fmtMoney(z.b)], ['Collected', fmtMoney(z.p)], ['Outstanding', fmtMoney(z.r)], ['% collected', pc(z)], ['Fully paid', z.paid], ['Partly paid', z.part], ['Not paid', z.none]];
 function finRep(t){
-  const LM = {}; ALL().forEach(l => LM[l.id] = l);
-  const inR = d => { d = String(d || '').slice(0, 10); return (!repFrom || d >= repFrom) && (!repTo || d <= repTo); }, accOk = a => repAcc === 'all' || a === repAcc;
-  if(t === 'adm' || t === 'levy'){ const a = t === 'adm' ? 'admission' : 'levy';
-    const f = ALL().map(l => ({l, x:bal(l.id, a)})).filter(o => o.x.b > 0 && (repSt === 'all' || stOf(o.x) === repSt)).sort((p, q) => byCls(p.l, q.l)), T = f.reduce((s, o) => ({b:s.b + o.x.b, p:s.p + o.x.p, r:s.r + o.x.r, n:s.n + o.x.n}), {b:0, p:0, r:0, n:0});
-    return {c:['Learner', 'Adm', 'Class', 'Billed', 'Paid', 'Balance', 'Status', 'Payments', 'Last payment'], r:f.map(o => [o.l.name, o.l.adm, o.l.klass, M(o.x.b), M(o.x.p), M(o.x.r), S(stOf(o.x)), o.x.n, o.x.last || '—']).concat([['TOTAL', '', f.length + ' learners', M(T.b), M(T.p), M(T.r), '', T.n, '']])}; }
-  if(t === 'led'){ const f = FX.f.filter(p => accOk(p.account) && inR(p.date)).sort((a, b) => String(b.date).localeCompare(String(a.date))), sm = f.filter(actP).reduce((s, p) => s + Number(p.amount), 0);
-    return {c:['Date', 'Learner', 'Adm', 'Class', 'Account', 'Reference', 'Amount', 'Recorded by', 'Note', 'Status'], r:f.map(p => { const l = LM[p.learner_id] || {}; return [String(p.date).slice(0, 10), l.name || '?', l.adm || '', l.klass || '', ACC[p.account] || p.account, p.ref || '', M(Number(p.amount)), p.recorded_by || '', p.note || '', p.status === 'Voided' ? 'Voided' : 'Valid']; }).concat([['TOTAL (valid payments)', '', '', '', '', '', M(sm), '', '', '']])}; }
-  if(t === 'cls'){ const accs = repAcc === 'all' ? ['admission', 'levy'] : [repAcc], m = {};
-    ALL().forEach(l => accs.forEach(a => { const x = bal(l.id, a), s = stOf(x); if(!s) return; const c = m[l.klass || '—'] || (m[l.klass || '—'] = {ids:{}, b:0, p:0, r:0, pd:0, pt:0, nn:0}); c.ids[l.id] = 1; c.b += x.b; c.p += x.p; c.r += x.r; if(s === 'Paid') c.pd++; else if(s === 'Partial') c.pt++; else c.nn++; }));
-    const ks = Object.keys(m).sort((a, b) => a.localeCompare(b, undefined, {numeric:true})), T = {n:0, b:0, p:0, r:0, pd:0, pt:0, nn:0};
-    const rr = ks.map(k => { const c = m[k], n = Object.keys(c.ids).length; T.n += n; T.b += c.b; T.p += c.p; T.r += c.r; T.pd += c.pd; T.pt += c.pt; T.nn += c.nn; return [k, n, M(c.b), M(c.p), M(c.r), (c.b ? Math.round(c.p / c.b * 100) : 0) + '%', c.pd, c.pt, c.nn]; });
-    return {c:['Class', 'Learners billed', 'Billed', 'Collected', 'Outstanding', '% collected', 'Paid', 'Partial', 'Not paid'], r:rr.concat([['TOTAL', T.n, M(T.b), M(T.p), M(T.r), (T.b ? Math.round(T.p / T.b * 100) : 0) + '%', T.pd, T.pt, T.nn]])}; }
-  if(t === 'day'){ const m = {}; FX.f.filter(p => actP(p) && accOk(p.account) && inR(p.date)).forEach(p => { const d = String(p.date).slice(0, 10), c = m[d] || (m[d] = {n:0, a:0, l:0}); c.n++; if(p.account === 'admission') c.a += Number(p.amount); else c.l += Number(p.amount); });
-    const ks = Object.keys(m).sort().reverse(), T = ks.reduce((s, k) => ({n:s.n + m[k].n, a:s.a + m[k].a, l:s.l + m[k].l}), {n:0, a:0, l:0});
-    return {c:['Date', 'Payments', 'Admission fee', 'Building levy', 'Total'], r:ks.map(k => [k, m[k].n, M(m[k].a), M(m[k].l), M(m[k].a + m[k].l)]).concat([['TOTAL', T.n, M(T.a), M(T.l), M(T.a + T.l)]])}; }
-  if(t === 'def'){ const f = ALL().map(l => ({l, a:bal(l.id, 'admission'), v:bal(l.id, 'levy')})).map(o => Object.assign(o, {tr:Math.max(o.a.r, 0) + Math.max(o.v.r, 0)})).filter(o => o.tr > 0).sort((p, q) => q.tr - p.tr), T = f.reduce((s, o) => s + o.tr, 0);
-    return {c:['Learner', 'Adm', 'Class', 'Admission balance', 'Admission status', 'Levy balance', 'Levy status', 'Total balance'], r:f.map(o => [o.l.name, o.l.adm, o.l.klass, M(Math.max(o.a.r, 0)), S(stOf(o.a)), M(Math.max(o.v.r, 0)), S(stOf(o.v)), M(o.tr)]).concat([['TOTAL', '', f.length + ' learners', '', '', '', '', M(T)]])}; }
+  const LMp = {}; ALL().forEach(l => LMp[l.id] = l);
+  const inR = d => { d = String(d || '').slice(0, 10); return (!repFrom || d >= repFrom) && (!repTo || d <= repTo); };
+  const L = ALL().filter(l => !repCl || l.klass === repCl), five = ['lunch', 'admission', 'pta', 'exam', 'activity'], accs = repAcc === 'all' ? five : [repAcc];
+  if(t === 'ov'){ const Z = zero(), rr = five.map(a => { const g = acct(a), s = zero(); L.forEach(l => { const x = g(l.id), st = stOf(x); if(st) addZ(s, x, st); }); Object.keys(Z).forEach(k => Z[k] += s[k]); return [RACC[a] + ' (' + rLab(a) + ')', M(s.b), M(s.p), M(s.r), pc(s), s.paid, s.part, s.none]; });
+    return {c:['Section', 'Billed / due', 'Collected', 'Outstanding', '% collected', 'Paid', 'Partial', 'Not paid'], r:rr.concat([['TOTAL', M(Z.b), M(Z.p), M(Z.r), pc(Z), Z.paid, Z.part, Z.none]]), k:kZ(Z), tt:1}; }
+  if(t === 'stm'){ const g = acct(repAcc), Z = zero(), f = L.map(l => ({l, x:g(l.id)})).filter(o => o.x.b > 0 && (repSt === 'all' || stOf(o.x) === repSt)).sort((p, q) => byCls(p.l, q.l)); f.forEach(o => addZ(Z, o.x, stOf(o.x)));
+    return {c:['Learner', 'Adm', 'Class', 'Billed / due', 'Paid', 'Balance', 'Status', 'Payments', 'Last payment'], r:f.map(o => [o.l.name, o.l.adm, o.l.klass, M(o.x.b), M(o.x.p), M(Math.max(o.x.r, 0)), SC(stOf(o.x)), o.x.n || '—', o.x.last || '—']).concat([['TOTAL', '', f.length + ' learners', M(Z.b), M(Z.p), M(Z.r), '', '', '']]), k:kZ(Z), tt:1}; }
+  if(t === 'def'){ const gs = ['admission', 'pta', 'exam', 'activity', 'lunch'].map(a => acct(a)), cs = [0, 0, 0, 0, 0];
+    const f = L.map(l => { const rs = gs.map(g => { const x = g(l.id); return x.b > 0 ? Math.max(x.r, 0) : null; }); return {l, rs, tr:rs.reduce((a, v) => a + (v || 0), 0)}; }).filter(o => o.tr > 0).sort((p, q) => q.tr - p.tr), all = f.reduce((a, o) => a + o.tr, 0);
+    f.forEach(o => o.rs.forEach((v, i) => cs[i] += v || 0));
+    return {c:['Learner', 'Adm', 'Class', 'Admission', 'PTA Support', 'Exams', 'Activity', 'Lunch', 'Total balance'], r:f.map(o => [o.l.name, o.l.adm, o.l.klass].concat(o.rs.map(v => v === null ? '—' : M(v)), [M(o.tr)])).concat([['TOTAL', '', f.length + ' learners'].concat(cs.map(M), [M(all)])]), k:[['Learners with a balance', f.length], ['Total outstanding', fmtMoney(all)]], tt:1}; }
+  if(t === 'cls'){ const m = {}, Z = zero();
+    accs.forEach(a => { const g = acct(a); L.forEach(l => { const x = g(l.id), st = stOf(x); if(!st) return; const k = l.klass || '—', c = m[k] || (m[k] = Object.assign({ids:{}}, zero())); c.ids[l.id] = 1; addZ(c, x, st); addZ(Z, x, st); }); });
+    const ks = Object.keys(m).sort((a, b) => a.localeCompare(b, undefined, {numeric:true}));
+    return {c:['Class', 'Learners billed', 'Billed / due', 'Collected', 'Outstanding', '% collected', 'Paid', 'Partial', 'Not paid'], r:ks.map(k => { const c = m[k]; return [k, Object.keys(c.ids).length, M(c.b), M(c.p), M(c.r), pc(c), c.paid, c.part, c.none]; }).concat([['TOTAL', Object.keys(m).reduce((a, k) => a + Object.keys(m[k].ids).length, 0), M(Z.b), M(Z.p), M(Z.r), pc(Z), Z.paid, Z.part, Z.none]]), k:kZ(Z), tt:1}; }
+  if(t === 'led' || t === 'day'){
+    const rows = FX.f.filter(p => (repAcc === 'all' || p.account === repAcc) && inR(p.date)).map(p => ({d:String(p.date).slice(0, 10), p, a:p.account, per:p.period, ok:actP(p)}))
+      .concat(repAcc === 'all' || repAcc === 'lunch' ? D.payments.filter(p => p.status !== 'Rejected' && inR(p.date)).map(p => ({d:String(p.date).slice(0, 10), p, a:'lunch', per:'', ok:true})) : []).filter(o => { const l = LMp[o.p.learner_id] || {}; return !repCl || l.klass === repCl; });
+    if(t === 'led'){ rows.sort((a, b) => b.d.localeCompare(a.d)); const sm = rows.filter(o => o.ok).reduce((s, o) => s + Number(o.p.amount), 0);
+      return {c:['Date', 'Learner', 'Adm', 'Class', 'Section', 'Period', 'Reference', 'Amount', 'Recorded by', 'Note', 'Status'], r:rows.map(o => { const l = LMp[o.p.learner_id] || {}; return [o.d, l.name || '?', l.adm || '', l.klass || '', RACC[o.a] || o.a, perLab(o.a, o.per) || '—', o.p.ref || '', M(Number(o.p.amount)), o.p.recorded_by || '', o.p.note || '', o.ok ? 'Valid' : 'Voided']; }).concat([['TOTAL (valid payments)', '', '', '', '', '', '', M(sm), '', '', '']]), k:[['Valid payments', rows.filter(o => o.ok).length], ['Total collected', fmtMoney(sm)]], tt:1}; }
+    const m = {}, ks5 = ['lunch', 'admission', 'pta', 'exam', 'activity']; rows.filter(o => o.ok).forEach(o => { const c = m[o.d] || (m[o.d] = {n:0, lunch:0, admission:0, pta:0, exam:0, activity:0}); c.n++; c[o.a] += Number(o.p.amount); });
+    const ds = Object.keys(m).sort().reverse(), T = {n:0, lunch:0, admission:0, pta:0, exam:0, activity:0}; ds.forEach(d => Object.keys(T).forEach(k => T[k] += m[d][k]));
+    const sum = c => ks5.reduce((a, k) => a + c[k], 0);
+    return {c:['Date', 'Payments', 'Lunch', 'Admission', 'PTA Support', 'Exams', 'Activity', 'Total'], r:ds.map(d => [d, m[d].n].concat(ks5.map(k => M(m[d][k])), [M(sum(m[d]))])).concat([['TOTAL', T.n].concat(ks5.map(k => M(T[k])), [M(sum(T))])]), k:[['Payments', T.n], ['Total collected', fmtMoney(sum(T))]], tt:1}; }
   if(t === 'int') return {c:['Ref', 'Name', 'From', 'Applied', 'Result', 'Status', 'Fee', 'Category', 'Admitted by', 'Admitted at', 'Override reason'], r:FX.a.map(a => [a.ref, a.name, a.from_class, a.apply_grade, a.result, a.status, a.fee, a.category, a.admitted_by, String(a.admitted_at || '').slice(0, 16).replace('T', ' '), a.override_reason])};
   if(t === 'prog'){ const m = {}; FX.pg.forEach(p => { const k = p.year_from + ' → ' + p.year_to + ' | ' + p.from_grade + ' → ' + (p.to_grade || 'Completed/Exited'); m[k] = (m[k] || 0) + 1; }); return {c:['Year | Movement', 'Learners'], r:Object.entries(m).sort()}; }
   return {c:['Learner', 'Adm', 'Last class', 'Lunch balance (KSh)'], r:FX.exited.map(l => [l.name, l.adm, l.klass, l.balance || 0])}; }
+function repFilters(){ const has = k => (({ov:'py cl', stm:'py cl st ac1', def:'py cl', cls:'py cl ac', led:'cl ac dt', day:'cl ac dt'})[repType] || '').split(' ').indexOf(k) > -1, f = [];
+  if(has('py')) f.push('Year ' + rYear() + ', Term ' + rTerm().slice(1)); if(has('cl') && repCl) f.push('Class ' + repCl); if(has('st') && repSt !== 'all') f.push('Status: ' + repSt);
+  if(has('ac1') || (has('ac') && repAcc !== 'all')) f.push('Section: ' + RACC[repAcc]); if(has('dt') && (repFrom || repTo)) f.push((repFrom || '…') + ' to ' + (repTo || '…')); return f.join(' · ') || 'All records'; }
+function repDoc(d){
+  const wide = d.c.length > 7, css = '<style>@page{size:A4 ' + (wide ? 'landscape' : 'portrait') + ';margin:10mm}.rp{font:12px/1.4 "Libre Franklin",Arial,sans-serif;color:#14181F;-webkit-print-color-adjust:exact;print-color-adjust:exact}.rp-h{display:flex;align-items:center;gap:14px;padding-bottom:10px}.rp-h img{width:70px;height:70px;object-fit:contain}.rp-h h1{margin:0;font:700 21px "Zilla Slab",Georgia,serif;color:#0B2B5B}.rp-h .s{color:#5F6B7D;font-size:11px}.rp-h .d{margin-left:auto;text-align:right;font-size:11px;color:#5F6B7D}.rp-bar{height:5px;background:linear-gradient(90deg,#D7262E 0 30%,#F2A71B 30% 55%,#1F6FC0 55% 80%,#14181F 80%);margin-bottom:12px}.rp-t{font:700 16px "Zilla Slab",Georgia,serif;margin:4px 0 2px;color:#0B2B5B}.rp-m{color:#5F6B7D;font-size:11px;margin-bottom:10px}.rp-k{display:flex;gap:8px;margin:8px 0 12px;flex-wrap:wrap}.rp-k div{flex:1;min-width:100px;border:1px solid #DCE4F0;border-left:4px solid #1F6FC0;border-radius:6px;padding:6px 9px}.rp-k b{display:block;font-size:14px}.rp-k span{font-size:9.5px;text-transform:uppercase;color:#5F6B7D}.rp table{width:100%;border-collapse:collapse;font-size:11px}.rp th{background:#0B2B5B;color:#fff;text-align:left;padding:5px 6px;font-size:10.5px}.rp td{padding:4px 6px;border-bottom:1px solid #DCE4F0}.rp tr{page-break-inside:avoid}.rp thead{display:table-header-group}.rp tbody tr:nth-child(even){background:#F2F6FC}.rp tr.tt td{font-weight:700;background:#DCE9F8;border-top:2px solid #0B2B5B}.rp-f{margin-top:22px;display:flex;justify-content:space-between;gap:30px;font-size:11px;color:#5F6B7D}.rp-f div{flex:1}.rp-f i{display:block;border-top:1px solid #14181F;margin-top:28px;padding-top:3px;font-style:normal}</style>';
+  return css + '<div class="rp"><div class="rp-h"><img src="' + escapeHtml(LOGO_URL) + '" alt=""><div><h1>' + escapeHtml(STATE.settings.school_name || 'School') + '</h1><div class="s">Fees &amp; Collections</div></div><div class="d">Generated ' + new Date().toLocaleString('en-GB') + '<br>By ' + escapeHtml(D.name || 'Admin') + '</div></div><div class="rp-bar"></div>' +
+    '<div class="rp-t">' + escapeHtml(FR[repType]) + '</div><div class="rp-m">' + escapeHtml(repFilters()) + '</div>' + (d.k ? '<div class="rp-k">' + d.k.map(x => '<div><span>' + x[0] + '</span><b>' + escapeHtml(x[1]) + '</b></div>').join('') + '</div>' : '') +
+    '<table><thead><tr>' + d.c.map(c => '<th>' + escapeHtml(c) + '</th>').join('') + '</tr></thead><tbody>' + d.r.map(r => '<tr' + (d.tt && /^TOTAL/.test(String(pl(r[0]))) ? ' class="tt"' : '') + '>' + r.map(c => '<td>' + cl(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table>' +
+    '<div class="rp-f"><div><i>Prepared by</i></div><div><i>Bursar / Accounts</i></div><div><i>Head Teacher</i></div></div></div>'; }
+function printDoc(html){ const i = new Image(); let done = false; const go = () => { if(done) return; done = true; doPrint(html); }; i.onload = go; i.onerror = go; i.src = LOGO_URL; setTimeout(go, 1500); }
 function drawFinRep(){
-  const el = $('frB'), d = finRep(repType), needSt = repType === 'adm' || repType === 'levy', needAcc = repType === 'led' || repType === 'cls' || repType === 'day', needDt = repType === 'led' || repType === 'day';
-  const sel = (id, v, opts) => '<select id="' + id + '">' + opts.map(o => '<option value="' + o[0] + '"' + (o[0] === v ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>';
-  el.innerHTML = '<div class="panel"><div class="search-row" style="flex-wrap:wrap"><select id="frT" class="grow">' + Object.keys(FR).map(k => '<option value="' + k + '"' + (k === repType ? ' selected' : '') + '>' + FR[k] + '</option>').join('') + '</select>' +
-    (needSt ? sel('frS', repSt, [['all', 'All statuses'], ['Paid', 'Paid (green)'], ['Partial', 'Partial (yellow)'], ['Not paid', 'Not paid (red)']]) : '') +
-    (needAcc ? sel('frA', repAcc, [['all', 'Both accounts'], ['admission', 'Admission fee'], ['levy', 'Building levy']]) : '') +
-    (needDt ? '<label class="helptext">From <input type="date" id="frF" value="' + repFrom + '"></label><label class="helptext">To <input type="date" id="frTo" value="' + repTo + '"></label>' : '') +
-    '<button class="btn btn-ghost btn-sm" id="frCsv">Export CSV</button><button class="btn btn-ghost btn-sm" id="frPr">Print / PDF</button></div>' + tbl(d.c, d.r.map(r => r.map(cl))) + '</div>';
-  $('frT').onchange = e => { repType = e.target.value; drawFinRep(); };
-  if($('frS')) $('frS').onchange = e => { repSt = e.target.value; drawFinRep(); };
-  if($('frA')) $('frA').onchange = e => { repAcc = e.target.value; drawFinRep(); };
-  if($('frF')) $('frF').onchange = e => { repFrom = e.target.value; drawFinRep(); };
-  if($('frTo')) $('frTo').onchange = e => { repTo = e.target.value; drawFinRep(); };
+  if(repType === 'stm' && repAcc === 'all') repAcc = 'admission';
+  const el = $('frB'), d = finRep(repType), has = k => (({ov:'py cl', stm:'py cl st ac1', def:'py cl', cls:'py cl ac', led:'cl ac dt', day:'cl ac dt'})[repType] || '').split(' ').indexOf(k) > -1;
+  const sel = (k, v, opts) => '<select data-f="' + k + '">' + opts.map(o => '<option value="' + o[0] + '"' + (o[0] === v ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>';
+  const classes = Array.from(new Set(ALL().map(l => l.klass).filter(Boolean))).sort((a, b) => String(a).localeCompare(String(b), undefined, {numeric:true})), accOpts = Object.keys(RACC).map(k => [k, RACC[k]]);
+  const lim = 300, rowsShow = d.r.length > lim + 1 ? d.r.slice(0, lim).concat(d.tt ? [d.r[d.r.length - 1]] : []) : d.r;
+  el.innerHTML = '<div class="panel"><div class="search-row" style="flex-wrap:wrap;align-items:flex-end"><select data-f="t" class="grow">' + Object.keys(FR).map(k => '<option value="' + k + '"' + (k === repType ? ' selected' : '') + '>' + FR[k] + '</option>').join('') + '</select>' +
+    (has('py') ? '<label class="helptext">Year <input type="number" data-f="y" value="' + escapeHtml(rYear()) + '" style="width:90px"></label>' + termSel('', rTerm()).replace('<select id="">', '<select data-f="tm">') : '') +
+    (has('ac1') ? sel('a', repAcc, accOpts) : '') + (has('ac') ? sel('a', repAcc, [['all', 'All sections']].concat(accOpts)) : '') +
+    (has('st') ? sel('s', repSt, [['all', 'All statuses'], ['Paid', 'Paid (green)'], ['Partial', 'Partial (yellow)'], ['Not paid', 'Not paid (red)']]) : '') +
+    (has('cl') ? sel('cl', repCl, [['', 'All classes']].concat(classes.map(c => [escapeHtml(c), escapeHtml(c)]))) : '') +
+    (has('dt') ? '<label class="helptext">From <input type="date" data-f="f" value="' + repFrom + '"></label><label class="helptext">To <input type="date" data-f="to" value="' + repTo + '"></label>' : '') +
+    '</div><div class="search-row"><button class="btn btn-primary btn-sm" id="frPr">Print / Save as PDF</button><button class="btn btn-ghost btn-sm" id="frXl">Export Excel</button><button class="btn btn-ghost btn-sm" id="frCsv">Export CSV</button></div>' +
+    '<div class="helptext" style="margin-bottom:10px">' + escapeHtml(repFilters()) + ' &middot; the PDF has the school logo and a signature block. In the print window choose &ldquo;Save as PDF&rdquo;.</div>' +
+    (d.k ? '<div class="grid cols-4" style="margin-bottom:14px">' + d.k.map(x => '<div class="stat-card"><div class="label">' + x[0] + '</div><div class="value" style="font-size:20px">' + escapeHtml(x[1]) + '</div></div>').join('') + '</div>' : '') +
+    (d.r.length > lim + 1 ? '<div class="helptext" style="margin-bottom:6px">Showing the first ' + lim + ' rows and the total. Print and exports include everything.</div>' : '') + tbl(d.c, rowsShow.map(r => r.map(cl))) + '</div>';
+  const set = {t:v => repType = v, s:v => repSt = v, a:v => repAcc = v, cl:v => repCl = v, y:v => repYr = v.trim(), tm:v => repTm = v, f:v => repFrom = v, to:v => repTo = v};
+  el.querySelectorAll('[data-f]').forEach(e => e.onchange = () => { set[e.dataset.f](e.value); drawFinRep(); });
+  $('frPr').onclick = () => printDoc(repDoc(d));
   $('frCsv').onclick = () => { const csv = [d.c].concat(d.r.map(r => r.map(pl))).map(r => r.map(c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(',')).join('\n'), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'})); a.download = repType + '_report_' + todayISO() + '.csv'; a.click(); };
-  $('frPr').onclick = () => doPrint('<div class="learner-print-sheet" style="max-width:none"><h1>' + escapeHtml(STATE.settings.school_name) + '</h1><h2>' + FR[repType] + '</h2><div class="helptext">Printed ' + todayISO() + (repFrom || repTo ? ' &middot; ' + (repFrom || '…') + ' to ' + (repTo || '…') : '') + '</div>' + tbl(d.c, d.r.map(r => r.map(cl))) + '</div>'); }
+  $('frXl').onclick = e => busy(e.currentTarget, async () => { if(!window.XLSX) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[STATE.settings.school_name], [FR[repType]], [repFilters()], []].concat([d.c], d.r.map(r => r.map(pl)))), 'Report'); XLSX.writeFile(wb, repType + '_report_' + todayISO() + '.xlsx'); }); }
 const _rr = window.renderReports;
 window.renderReports = function(root){
   if(!isAdmin()){ _rr(root); return; }
-  const sw = '<div class="tabs"><button data-m="lunch" class="' + (repMode === 'lunch' ? 'active' : '') + '">Lunch reports</button><button data-m="fin" class="' + (repMode === 'fin' ? 'active' : '') + '">Fees, Levies, Admissions &amp; Progression</button></div>';
+  const sw = '<div class="tabs"><button data-m="lunch" class="' + (repMode === 'lunch' ? 'active' : '') + '">Lunch reports</button><button data-m="fin" class="' + (repMode === 'fin' ? 'active' : '') + '">School fees, Admissions &amp; Progression</button></div>';
   if(repMode === 'lunch'){ _rr(root); root.insertAdjacentHTML('afterbegin', sw); } else { root.innerHTML = sw + '<div id="frB"></div>'; drawFinRep(); }
   root.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { repMode = b.dataset.m; window.renderReports(root); }); };
 })();
