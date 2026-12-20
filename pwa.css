@@ -1,0 +1,53 @@
+/* Embakasi Garrison School — PWA UI (install banner, update notice, offline indicator) */
+#egsPwa{
+  position:fixed; z-index:100001; left:0; right:0;
+  top:calc(env(safe-area-inset-top, 0px) + 10px);
+  display:flex; flex-direction:column; align-items:center; gap:8px;
+  padding:0 12px; pointer-events:none;
+  font-family:'Libre Franklin',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+}
+#egsPwa > *{ pointer-events:auto; }
+
+.egs-card{
+  width:100%; max-width:460px; display:flex; align-items:center; gap:12px;
+  padding:12px 14px; border-radius:16px; color:#fff;
+  background:linear-gradient(135deg,#0B2B5B 0%,#12408a 100%);
+  border:1.5px solid #E8A93D;
+  box-shadow:0 12px 34px rgba(5,20,50,.45), 0 2px 6px rgba(0,0,0,.25);
+  animation:egsIn .38s cubic-bezier(.2,.8,.2,1) both;
+}
+.egs-card.out{ animation:egsOut .25s ease both; }
+.egs-card img{ width:46px; height:46px; border-radius:11px; flex-shrink:0; box-shadow:0 2px 8px rgba(0,0,0,.4); }
+.egs-txt{ flex:1; min-width:0; }
+.egs-txt strong{ display:block; font-size:14.5px; line-height:1.25; font-weight:700; }
+.egs-txt span{ display:block; font-size:12px; line-height:1.4; color:#c9d6ee; margin-top:2px; }
+.egs-actions{ display:flex; flex-direction:column; gap:5px; flex-shrink:0; }
+.egs-btn{
+  border:0; border-radius:9px; padding:8px 14px; font:inherit; font-size:13px; font-weight:700;
+  cursor:pointer; white-space:nowrap; line-height:1.2;
+}
+.egs-btn.primary{ background:#E8A93D; color:#0B2B5B; }
+.egs-btn.primary:hover{ background:#f0b957; }
+.egs-btn.ghost{ background:transparent; color:#c9d6ee; font-weight:600; padding:4px 14px; }
+.egs-btn:active{ transform:scale(.96); }
+.egs-btn:focus-visible{ outline:2px solid #fff; outline-offset:2px; }
+
+.egs-pill{
+  display:inline-flex; align-items:center; gap:8px; padding:7px 14px; border-radius:999px;
+  font-size:12.5px; font-weight:600; color:#fff; background:#B84C3E;
+  box-shadow:0 6px 18px rgba(0,0,0,.35); animation:egsIn .3s ease both;
+}
+.egs-pill.ok{ background:#2f7d5b; }
+.egs-pill i{ width:8px; height:8px; border-radius:50%; background:#fff; display:inline-block; }
+
+.egs-ios{ position:relative; }
+.egs-ios .egs-share{ display:inline-block; vertical-align:-3px; width:16px; height:16px; }
+
+@keyframes egsIn { from{ opacity:0; transform:translateY(-14px) scale(.98);} to{ opacity:1; transform:none;} }
+@keyframes egsOut{ to{ opacity:0; transform:translateY(-14px) scale(.98);} }
+@media (max-width:380px){
+  .egs-txt span{ display:none; }
+  .egs-card{ padding:10px 12px; }
+}
+@media (prefers-reduced-motion:reduce){ .egs-card,.egs-pill{ animation:none; } }
+@media print{ #egsPwa{ display:none !important; } }

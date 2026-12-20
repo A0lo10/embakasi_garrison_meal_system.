@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0B2B5B">
+<title>Offline — Embakasi Garrison School</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;
+       background:radial-gradient(circle at 20% 15%,rgba(232,169,61,.18),transparent 40%),linear-gradient(160deg,#0B2B5B,#071b3b)}
+  .card{max-width:380px}
+  img{width:112px;height:112px;border-radius:26px;box-shadow:0 10px 30px rgba(0,0,0,.45);margin-bottom:22px}
+  h1{font-size:24px;margin:0 0 10px}
+  p{margin:0 0 24px;line-height:1.55;color:#c9d6ee;font-size:15px}
+  button{background:#E8A93D;color:#0B2B5B;border:0;border-radius:10px;padding:13px 28px;font-weight:700;font-size:15px;cursor:pointer}
+  button:active{transform:scale(.97)}
+</style>
+</head>
+<body>
+  <div class="card">
+    <img src="icons/icon-192.png" alt="Embakasi Garrison School">
+    <h1>You're offline</h1>
+    <p>The School Management System needs an internet connection to load and save your records. Check your data or Wi-Fi, then try again.</p>
+    <button onclick="location.reload()">Try again</button>
+  </div>
+  <script>addEventListener('online',()=>location.reload());</script>
+</body>
+</html>
