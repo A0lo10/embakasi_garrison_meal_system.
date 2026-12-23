@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#0B2B5B">
-<title>Embakasi Garrison Comprehensive School Meal Management System — School Meal Ledger</title>
+<title>Embakasi Garrison Comprehensive School Management System</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&family=Libre+Franklin:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="preconnect" href="https://script.google.com">
@@ -219,7 +219,7 @@ tbody tr:hover{ background:#FAF6EA; }
   <div class="login-box">
     <div class="login-logo"><img src="logo.jpeg" alt="Embakasi Logo" onerror="this.parentNode.textContent='EGS'"></div>
     <h2>EMBAKASI</h2>
-    <p>Garrison Comprehensive School · Meal Management System</p>
+    <p>Garrison Comprehensive School · Management System</p>
     <div class="login-error" id="loginError">Incorrect username or password.</div>
     <div class="login-field"><label>Username</label><input type="text" id="loginUser" placeholder="Enter username" autocomplete="username"></div>
     <div class="login-field"><label>Password</label><input type="password" id="loginPass" placeholder="Enter password" autocomplete="current-password"></div>
@@ -233,7 +233,7 @@ tbody tr:hover{ background:#FAF6EA; }
   <aside class="sidebar">
     <div class="brand">
       <div class="stamp">EG</div>
-      <h1>Embakasi Garrison Meal Management System</h1>
+      <h1>Embakasi Garrison Management System</h1>
       <p>Meal Wallet Ledger</p>
     </div>
     <nav class="navlist" id="nav"></nav>
@@ -354,7 +354,7 @@ const NAV_ITEMS = [
 const VIEW_TITLES = {
   dashboard:['Dashboard','Today, everything at a glance'],
   learners:['Learners','View learners · register, import, search'],
-  payments:['Payments','Verify a bank notification and credit a wallet'],
+  payments:['Record lunch payment','Credit a learner\'s lunch wallet'],
   reports:['Reports','Daily, weekly, monthly and termly collections'],
   cards:['Meal Cards','Generate and print meal wallet cards'],
   settings:['Settings','School details and defaults'],
@@ -727,16 +727,7 @@ function openImportModal(){
 let paymentsTab = 'manual';
 let manualSelectedLearner = null;
 
-function renderPayments(root){
-  root.innerHTML = `
-    <div class="tabs">
-      <button data-t="manual" class="${paymentsTab==='manual'?'active':''}">Manual verification</button>
-      <button data-t="sms" class="${paymentsTab==='sms'?'active':''}">Paste bank notification</button>
-    </div>
-    <div id="payBody"></div>`;
-  root.querySelectorAll('.tabs button').forEach(b=> b.onclick = ()=>{ paymentsTab=b.dataset.t; renderPayments(root); });
-  paymentsTab==='manual' ? drawManualPay() : drawSmsPay();
-}
+function renderPayments(root){ root.innerHTML = '<div id="payBody"></div>'; drawManualPay(); }
 
 function drawManualPay(){
   const body = document.getElementById('payBody');
@@ -815,114 +806,6 @@ async function creditWallet(learner, amount, ref, date, method, note){
   learner.balance = Number(learner.balance||0) + Number(amount);
 }
 
-/* ----- Paste SMS ----- */
-function parseBankSms(text){
-  const out = { amount:null, ref:null, date:null, klass:null, adm:null, firstName:null, rawAccount:null };
-  const t = text.replace(/\u00a0/g,' ');
-  const amtMatch = t.match(/Ksh\.?\s?([\d,]+(?:\.\d{1,2})?)/i) || t.match(/KES\.?\s?([\d,]+(?:\.\d{1,2})?)/i);
-  if(amtMatch) out.amount = parseFloat(amtMatch[1].replace(/,/g,''));
-  const refMatch = t.match(/^\s*([A-Z0-9]{8,12})\s+Confirmed/i) || t.match(/\b([A-Z]{2}[A-Z0-9]{7,10})\b/);
-  if(refMatch) out.ref = refMatch[1].toUpperCase();
-  const acctMatch = t.match(/account\s*(?:number)?\s*[:\-]?\s*([A-Za-z0-9#]+)/i);
-  if(acctMatch) out.rawAccount = acctMatch[1];
-  else { const hashMatch = t.match(/\d+#([A-Za-z0-9]+)/); if(hashMatch) out.rawAccount = hashMatch[1]; }
-  if(out.rawAccount){
-    const acct = out.rawAccount.includes('#') ? out.rawAccount.split('#').pop() : out.rawAccount;
-    const m = acct.match(/^(\d{0,2}[A-Za-z]{0,2})(\d{2,6})([A-Za-z]*)$/);
-    if(m){ out.klass = m[1] || null; out.adm = m[2] || null; out.firstName = m[3] || null; }
-  }
-  const dateMatch = t.match(/on\s+(\d{1,2}\/\d{1,2}\/\d{2,4})/i) || t.match(/(\d{1,2}\/\d{1,2}\/\d{2,4})/);
-  if(dateMatch){
-    let [d,mo,y] = dateMatch[1].split('/').map(x=>parseInt(x,10));
-    if(y<100) y += 2000;
-    out.date = `${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
-  }
-  return out;
-}
-
-function drawSmsPay(){
-  const body = document.getElementById('payBody');
-  body.innerHTML = `
-    <div class="panel">
-      <div class="panel-head"><h3>Paste the bank / M-Pesa notification</h3><span class="tag gold">Reduces typing errors</span></div>
-      <textarea id="smsText" rows="4" placeholder="Paste the SMS text here, e.g.
-QGH7XJ9K2L Confirmed. Ksh800.00 received from JOHN ALOYCE 0712345678 for account 20258792#1150 on 21/8/26 at 2:41 PM"></textarea>
-      <div style="margin-top:10px;"><button class="btn btn-primary btn-sm" id="btnParse">Extract details</button></div>
-    </div>
-    <div id="smsResult"></div>`;
-  document.getElementById('btnParse').onclick = ()=>{
-    const text = document.getElementById('smsText').value.trim();
-    if(!text){ toast('Paste a notification first', true); return; }
-    drawSmsResult(parseBankSms(text), text);
-  };
-}
-
-function drawSmsResult(parsed, rawText){
-  const el = document.getElementById('smsResult');
-  let matched = null;
-  if(parsed.adm){
-    matched = STATE.learners.find(l=> String(l.adm)===String(parsed.adm) && (!parsed.klass || (l.klass||'').toLowerCase().includes(parsed.klass.toLowerCase())))
-           || STATE.learners.find(l=> String(l.adm)===String(parsed.adm));
-  }
-  el.innerHTML = `
-    <div class="panel">
-      <div class="panel-head"><h3>Confirm details</h3></div>
-      <div class="sms-box" style="margin-bottom:14px;">${escapeHtml(rawText)}</div>
-      <div class="grid cols-2">
-        <div>
-          <div class="field"><label>Amount (KSh)</label><input type="number" id="sAmount" value="${parsed.amount||''}"></div>
-          <div class="field"><label>Transaction reference</label><input type="text" id="sRef" value="${parsed.ref||''}"></div>
-          <div class="field"><label>Date</label><input type="date" id="sDate" value="${parsed.date||todayISO()}"></div>
-        </div>
-        <div>
-          <div class="field"><label>Search &amp; confirm learner</label><input type="text" id="sSearch" placeholder="Search by name, adm no, class" value="${matched?escapeHtml(matched.name):escapeHtml(parsed.adm||'')}"></div>
-          <div id="sResults" style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;"></div>
-          <div id="sSelected" style="margin-top:10px;"></div>
-        </div>
-      </div>
-      <div class="modal-actions" style="margin-top:6px;">
-        <button class="btn btn-primary" id="sSubmit" style="width:100%;justify-content:center;" disabled>Confirm &amp; record payment</button>
-      </div>
-    </div>`;
-  let selected = matched ? matched.id : null;
-  function drawResults(q){
-    q=(q||'').trim().toLowerCase();
-    const list = !q? STATE.learners.slice(0,8) : STATE.learners.filter(l=>
-      (l.name||'').toLowerCase().includes(q) || String(l.adm).toLowerCase().includes(q) || (l.klass||'').toLowerCase().includes(q)).slice(0,15);
-    document.getElementById('sResults').innerHTML = list.length? list.map(l=>`
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line);${selected===l.id?'background:var(--leaf-soft);':''}">
-        <div style="font-size:13px;"><strong>${escapeHtml(l.name)}</strong> <span class="helptext">Adm ${escapeHtml(l.adm)} · ${escapeHtml(l.klass||'—')}</span></div>
-        <button class="btn btn-ghost btn-sm" data-id="${l.id}">${selected===l.id?'Selected':'Pick'}</button>
-      </div>`).join('') : '<div class="empty">No matches</div>';
-    document.getElementById('sResults').querySelectorAll('button[data-id]').forEach(b=> b.onclick = ()=>{
-      selected = b.dataset.id; drawResults(document.getElementById('sSearch').value); updateSelectedPanel();
-    });
-  }
-  function updateSelectedPanel(){
-    const l = selected ? findLearner(selected) : null;
-    document.getElementById('sSelected').innerHTML = l? `<div class="tag" style="background:var(--leaf-soft);">Will record for: <strong>${escapeHtml(l.name)}</strong> · ${fmtMoney(l.balance)} paid so far</div>` : (parsed.adm? `<div class="tag warn">No learner found for admission "${escapeHtml(parsed.adm)}" — search and pick manually.</div>` : '');
-    document.getElementById('sSubmit').disabled = !l;
-  }
-  document.getElementById('sSearch').oninput = (e)=> drawResults(e.target.value);
-  drawResults(matched? matched.name : (parsed.adm||''));
-  updateSelectedPanel();
-  document.getElementById('sSubmit').onclick = async ()=>{
-    const l = findLearner(selected);
-    const amount = Number(document.getElementById('sAmount').value);
-    const ref = document.getElementById('sRef').value.trim();
-    const date = document.getElementById('sDate').value || todayISO();
-    if(!l){ toast('Confirm a learner first', true); return; }
-    if(!amount || amount<=0){ toast('Enter a valid amount', true); return; }
-    try{
-      await creditWallet(l, amount, ref, date, 'sms', rawText.slice(0,200));
-      toast(`${fmtMoney(amount)} recorded for ${l.name}`);
-      document.getElementById('smsText').value='';
-      document.getElementById('smsResult').innerHTML='';
-    }catch(e){ toast(e.message, true); }
-  };
-}
-
-/* ===== Reports ===== */
 let reportRange = { start: todayISO(), end: todayISO(), preset:'today' };
 function applyPreset(p){
   const today = todayISO();
@@ -1161,7 +1044,7 @@ const spentMemo = new Map();
 const _atf = allTxnsFlat; window.allTxnsFlat = () => _flat || (_flat = _atf());
 window.findLearner = id => LM.get(id);                 /* O(1) lookup, includes exited learners */
 function saveCache(){ clearTimeout(_ct); _ct = setTimeout(() => { try{ sessionStorage.setItem('emb_cache', JSON.stringify(D)); }catch(e){ try{ sessionStorage.removeItem('emb_cache'); }catch(_){} } }, 2500); }
-function loadFin(){ if(isAdmin() && D.fin){ FX.a = D.fin.a || []; FX.f = D.fin.f || []; FX.b = D.fin.b || []; FX.pg = D.fin.pg || []; FX.s = D.fin.s || FX.s; } }
+function loadFin(){ if(D.fin){ FX.a = D.fin.a || []; FX.f = D.fin.f || []; FX.b = D.fin.b || []; FX.pg = D.fin.pg || []; FX.s = D.fin.s || FX.s; } }
 function applyData(){
   _flat = null; _fp = null; spentMemo.clear();
   const paid = {}; D.payments.forEach(p => { if(p.status !== 'Rejected') paid[p.learner_id] = (paid[p.learner_id] || 0) + Number(p.amount); });
@@ -1269,43 +1152,15 @@ function renderFees(root){
   let ft; root.querySelectorAll('select,input').forEach(e => e.oninput = () => { if(e.id === 'fQ'){ clearTimeout(ft); ft = setTimeout(draw, 160); } else draw(); }); draw();
 }
 
-function renderCorrections(root){
-  const pays = D.payments.slice().sort((a,b) => a.created_at < b.created_at ? 1 : -1).slice(0,40);
-  root.innerHTML = '<div class="panel"><div class="panel-head"><h3>Pending correction requests</h3></div><div id="cPend"></div></div>' +
-    '<div class="panel"><div class="panel-head"><h3>Recent payments</h3></div><div id="cPays"></div></div>' +
-    '<div class="panel"><div class="panel-head"><h3>Correction history</h3></div><div id="cHist"></div></div>';
-  const pend = D.corrections.filter(c => c.status === 'Pending');
-  document.getElementById('cPend').innerHTML = tbl(['Learner','Requested by','Original','Proposed','Reason','Ref',isAdmin()?'Decision':'Status'], pend.map(c => {
-    const p = D.payments.find(x => x.id === c.payment_id) || {};
-    return [lname(p.learner_id), escapeHtml(c.requested_by), fmtMoney(c.old_amount), fmtMoney(c.new_amount), escapeHtml(c.reason), escapeHtml(c.new_ref||''),
-      isAdmin() ? '<button class="btn btn-primary btn-sm" data-ap="'+c.id+'">Approve</button> <button class="btn btn-danger btn-sm" data-rj="'+c.id+'">Reject</button>' : stTag('Pending')]; }));
-  document.getElementById('cPays').innerHTML = tbl(['Date','Learner','Amount','Ref','Status',''], pays.map(p => [fmtDate(p.date), lname(p.learner_id), fmtMoney(p.amount), escapeHtml(p.ref||'—'), stTag(p.status),
-    (isAdmin() && p.status==='Pending verification' ? '<button class="btn btn-ghost btn-sm" data-vf="'+p.id+'">Verify</button> ' : '') + '<button class="btn btn-ghost btn-sm" data-rq="'+p.id+'">Request correction</button>']));
-  document.getElementById('cHist').innerHTML = tbl(['Requested','By','Original','Proposed','Status','Decided by'], D.corrections.filter(c => c.status !== 'Pending').map(c => [fmtDate(String(c.requested_at).slice(0,10)), escapeHtml(c.requested_by), fmtMoney(c.old_amount), fmtMoney(c.new_amount), stTag(c.status), escapeHtml(c.decided_by||'')]));
-  const reload = async () => { await sync(); renderCorrections(root); };
-  root.querySelectorAll('[data-ap]').forEach(b => b.onclick = guard(async () => { await api('decideCorrection', {id:b.dataset.ap, approve:true}); const c=D.corrections.find(x=>x.id===b.dataset.ap), p=D.payments.find(x=>x.id===c.payment_id); c.status='Approved'; c.decided_by=D.name; p.amount=c.new_amount; p.ref=c.new_ref; applyData(); toast('Correction applied'); renderCorrections(root); }));
-  root.querySelectorAll('[data-rj]').forEach(b => b.onclick = guard(async () => { await api('decideCorrection', {id:b.dataset.rj, approve:false}); const c=D.corrections.find(x=>x.id===b.dataset.rj); c.status='Rejected'; c.decided_by=D.name; toast('Request rejected'); renderCorrections(root); }));
-  root.querySelectorAll('[data-vf]').forEach(b => b.onclick = guard(async () => { await api('verifyPayment', {id:b.dataset.vf}); D.payments.find(x=>x.id===b.dataset.vf).status='Verified'; applyData(); toast('Payment verified'); renderCorrections(root); }));
-  root.querySelectorAll('[data-rq]').forEach(b => b.onclick = () => {
-    const p = D.payments.find(x => x.id === b.dataset.rq);
-    openModal('<h3>Request correction</h3><div class="helptext" style="margin-bottom:10px">Original: ' + fmtMoney(p.amount) + ' · Ref ' + escapeHtml(p.ref||'—') + '</div>' +
-      '<div class="field-row"><div class="field"><label>Correct amount (KSh)</label><input type="number" id="rAmt" value="' + p.amount + '"></div><div class="field"><label>Correct reference</label><input type="text" id="rRef" value="' + escapeHtml(p.ref||'') + '"></div></div>' +
-      '<div class="field"><label>Reason for correction</label><textarea id="rWhy" rows="3"></textarea></div>' +
-      '<div class="modal-actions"><button class="btn btn-ghost" id="rNo">Cancel</button><button class="btn btn-primary" id="rGo">Submit request</button></div>', () => {
-        document.getElementById('rNo').onclick = closeModal;
-        document.getElementById('rGo').onclick = guard(async () => { const r = await api('requestCorrection', {payment_id:p.id, new_amount:val('rAmt'), new_ref:val('rRef'), reason:val('rWhy')}); D.corrections.push(r.correction); closeModal(); toast('Request sent to admin'); renderCorrections(root); });
-      });
-  });
-}
-
 const tOn = t => { const a = String(t.active).toLowerCase(); return a !== 'false' && a !== 'no'; };
 function renderTeachers(root){
   const T = D.teachers || [];
   root.innerHTML = '<div class="panel"><div class="panel-head"><h3>Teachers</h3><button class="btn btn-primary btn-sm" id="tAdd">+ Register teacher</button></div>' +
-    '<div class="helptext" style="margin-bottom:10px">Register each teacher, assign their class(es) and set their PIN. Teachers log in with their phone number and PIN. PINs are stored scrambled, so they cannot be read back later &mdash; use Edit to set a new one.</div><div id="tTbl"></div></div>';
+    '<div class="helptext" style="margin-bottom:10px">Register each teacher, assign their class(es) and set their PIN. Teachers log in with their phone number and PIN. Click a PIN to show it, click again to hide it. Teachers saved before this update show &ldquo;Reset PIN to view&rdquo;: use Edit and set their PIN once.</div><div id="tTbl"></div></div>';
   $('tTbl').innerHTML = tbl(['Name', 'Phone', 'Classes', 'PIN', 'Status', ''], T.map(t => [escapeHtml(t.name), escapeHtml(t.phone), escapeHtml(t.classes),
-    t.has_pin ? '<span class="tag">PIN set</span>' : '<span class="tag warn">No PIN yet</span>', tOn(t) ? '<span class="tag">Active</span>' : '<span class="tag warn">Deactivated</span>',
+    t.pin_view ? '<span class="pinv" data-pin="' + escapeHtml(t.pin_view) + '" data-show="0" title="Click to show or hide" style="cursor:pointer;font-family:\'IBM Plex Mono\',monospace;letter-spacing:3px;user-select:none">' + '\u2022'.repeat(String(t.pin_view).length) + '</span>' : t.has_pin ? '<span class="tag warn" title="Saved before PIN viewing existed. Use Edit to set a PIN once.">Reset PIN to view</span>' : '<span class="tag warn">No PIN yet</span>', tOn(t) ? '<span class="tag">Active</span>' : '<span class="tag warn">Deactivated</span>',
     '<button class="btn btn-ghost btn-sm" data-e="' + t.id + '">Edit</button> ' + (tOn(t) ? '<button class="btn btn-danger btn-sm" data-d="' + t.id + '">Deactivate</button>' : '')]));
+  root.querySelectorAll('.pinv').forEach(el => el.onclick = () => { const on = el.dataset.show === '1'; el.dataset.show = on ? '0' : '1'; el.textContent = on ? '\u2022'.repeat(el.dataset.pin.length) : el.dataset.pin; });
   const classes = Array.from(new Set(STATE.learners.map(l => String(l.klass || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, undefined, {numeric:true}));
   const form = t => openModal('<h3>' + (t ? 'Edit teacher' : 'Register teacher') + '</h3>' +
     '<div class="field"><label>Full name</label><input type="text" id="tN" value="' + escapeHtml(t ? t.name : '') + '"></div>' +
@@ -1359,8 +1214,8 @@ function renderRates(root){
 }
 
 /* ---------- navigation ---------- */
-const EXT = {fees:renderFees, corrections:renderCorrections, teachers:renderTeachers, rates:renderRates};
-Object.assign(VIEW_TITLES, {fees:['Fees','Due, paid, remaining and meal days covered'], corrections:['Payments & Corrections','Verify payments and manage correction requests'], teachers:['Teachers','Accounts and assigned classes'], rates:['Rates & Terms','Meal price and school calendar']});
+const EXT = {fees:renderFees, teachers:renderTeachers, rates:renderRates};
+Object.assign(VIEW_TITLES, {fees:['Fees','Due, paid, remaining and meal days covered'], teachers:['Teachers','Accounts and assigned classes'], rates:['Rates & Terms','Meal price and school calendar']});
 const _setView = setView;
 window.setView = function(v){
   if(!EXT[v]) { _setView(v); } else {
@@ -1389,7 +1244,7 @@ async function enter(fromCache){
 /* ---------- login UI ---------- */
 document.addEventListener('DOMContentLoaded', () => {
   const box = document.querySelector('.login-box'), logo = box.querySelector('.login-logo').outerHTML;
-  box.innerHTML = logo + '<h2>EMBAKASI</h2><p>Garrison Comprehensive School · Meal Management System</p>' +
+  box.innerHTML = logo + '<h2>EMBAKASI</h2><p>Garrison Comprehensive School · Management System</p>' +
     '<div class="tabs" style="justify-content:center"><button id="tbT" class="active" style="color:#fff">Teacher</button><button id="tbA" style="color:#9fb8af">Admin</button></div>' +
     '<div class="login-error" id="lErr"></div>' +
     '<div id="pT"><div class="login-field"><label>Registered phone number</label><input type="tel" id="lPh" placeholder="07XXXXXXXX" autocomplete="username"></div>' +
@@ -1511,7 +1366,7 @@ window.renderDashboard = function(root){
     prog = '<div class="panel"><div class="panel-head"><h3>Term collections · ' + escapeHtml(t.name + ' ' + t.year) + '</h3><span class="tag gold">' + pct + '% received</span></div><div class="pbar"><i id="progFill"></i></div><div class="helptext">' + fmtMoney(got) + ' received of ' + fmtMoney(expected) + ' expected (' + STATE.learners.length + ' learners × ' + fmtMoney(per) + ')</div></div>';
     setTimeout(() => { const f = $('progFill'); if(f) f.style.width = pct + '%'; }, 120);
   } else prog = '<div class="panel"><div class="helptext">' + (isAdmin() ? 'Add a school term under Rates &amp; Terms to see term collection progress.' : 'Term collection progress appears once the admin sets up the term.') + '</div></div>';
-  root.insertAdjacentHTML('afterbegin', '<div class="welcome"><div><h3>' + hi + ', ' + escapeHtml(who) + '</h3><small>' + new Date().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long', year:'numeric'}) + '</small></div><small>' + n.pend.length + ' pending correction' + (n.pend.length === 1 ? '' : 's') + ' · ' + n.low.length + ' low-credit learner' + (n.low.length === 1 ? '' : 's') + '</small></div>' + prog);
+  root.insertAdjacentHTML('afterbegin', '<div class="welcome"><div><h3>' + hi + ', ' + escapeHtml(who) + '</h3><small>' + new Date().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long', year:'numeric'}) + '</small></div><small>' + n.low.length + ' low-credit learner' + (n.low.length === 1 ? '' : 's') + '</small></div>' + prog);
   countUp(root);
 };
 
@@ -1551,7 +1406,7 @@ function showSuccess(l, amount, ref, date){
 
 /* ---------- notifications + theme toggle in topbar ---------- */
 function notifData(){
-  return {low:STATE.learners.filter(l => credit(l).days <= 2 && Number(l.balance) > 0), pend:D.corrections.filter(c => c.status === 'Pending'), pendPay:isAdmin() ? D.payments.filter(p => p.status === 'Pending verification') : [], recent:allTxnsFlat().slice(0, 5)};
+  return {low:STATE.learners.filter(l => credit(l).days <= 2 && Number(l.balance) > 0), pend:[], pendPay:[], recent:allTxnsFlat().slice(0, 5)};
 }
 function decorate(){
   const a = $('topbarActions'); if(!a) return;
@@ -1562,8 +1417,6 @@ function decorate(){
     e.stopPropagation(); const old = a.querySelector('.notif'); if(old){ old.remove(); return; }
     const it = (x, k) => '<div class="ni" data-k="' + k + '">' + x + '</div>';
     const html = '<div class="notif">' +
-      '<h4>Pending corrections (' + n.pend.length + ')</h4>' + (n.pend.slice(0, 4).map(c => it(escapeHtml(c.requested_by) + ': ' + fmtMoney(c.old_amount) + ' → ' + fmtMoney(c.new_amount), 'corrections')).join('') || '<div class="ni helptext">None</div>') +
-      (isAdmin() ? '<h4>Payments awaiting verification (' + n.pendPay.length + ')</h4>' + (n.pendPay.slice(0, 4).map(p => it(lname(p.learner_id) + ' · ' + fmtMoney(p.amount), 'corrections')).join('') || '<div class="ni helptext">None</div>') : '') +
       '<h4>Low meal credit (' + n.low.length + ')</h4>' + (n.low.slice(0, 6).map(l => '<div class="ni" data-l="' + l.id + '">' + escapeHtml(l.name) + badge(l) + '</div>').join('') || '<div class="ni helptext">Nobody is running low</div>') +
       '<h4>Recent transactions</h4>' + (n.recent.map(t => '<div class="ni">' + lname(t.learner_id) + ' · ' + fmtMoney(t.amount) + '</div>').join('') || '<div class="ni helptext">No payments yet</div>') + '</div>';
     a.insertAdjacentHTML('beforeend', html);
@@ -1636,6 +1489,23 @@ window.renderReports = function(root){
   drawRep();
 };
 
+
+/* ---------- meal cards: print all, only those with money in the wallet, or only those paid in full for the term ---------- */
+window.renderCards = function(root){
+  const classes = [...new Set(STATE.learners.map(l => l.klass).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), undefined, {numeric:true}));
+  let CK = '', CF = 'all';
+  const t = currentTerm(), due = t ? fee(schoolDays(t.start, t.end, t.holidays)) : DPM * rateOn(todayISO());
+  const cls = () => STATE.learners.filter(l => !CK || l.klass === CK);
+  const ok = (l, f) => f === 'all' || (f === 'paid' ? Number(l.balance || 0) > 0 : due > 0 && Number(l.balance || 0) >= due);
+  const pick = () => cls().filter(l => ok(l, CF));
+  root.innerHTML = '<div class="panel"><div class="panel-head"><h3>Bulk print meal cards</h3><span class="tag">ID-card size · 84 × 54mm</span></div><div class="search-row"><select id="cClass"><option value="">All classes</option>' + classes.map(c => '<option value="' + escapeHtml(c) + '">' + escapeHtml(c) + ' only</option>').join('') + '</select><select id="cFilter"></select><button class="btn btn-primary btn-sm" id="cPrint">Print cards</button></div><div class="helptext">&ldquo;Complete payments&rdquo; means the wallet covers the whole term (' + fmtMoney(due) + (t ? ' for ' + escapeHtml(t.name + ' ' + t.year) : '') + ').</div></div><div class="panel"><div class="panel-head"><h3>Preview</h3></div><div id="cardPreview" style="display:flex;flex-wrap:wrap;gap:14px"></div></div>';
+  const draw = () => { const L = cls(), f = $('cFilter'); f.innerHTML = [['all', 'All cards (' + L.length + ')'], ['paid', 'Only with payments (' + L.filter(l => ok(l, 'paid')).length + ')'], ['full', 'Only with complete payments (' + L.filter(l => ok(l, 'full')).length + ')']].map(o => '<option value="' + o[0] + '"' + (o[0] === CF ? ' selected' : '') + '>' + o[1] + '</option>').join('');
+    const list = pick(); $('cPrint').textContent = 'Print ' + list.length + ' card' + (list.length === 1 ? '' : 's');
+    $('cardPreview').innerHTML = list.length ? list.slice(0, 6).map(l => cardHtml(l)).join('') + (list.length > 6 ? '<div class="helptext" style="align-self:center">+ ' + (list.length - 6) + ' more will print</div>' : '') : '<div class="empty">No cards match this choice.</div>'; };
+  $('cClass').onchange = e => { CK = e.target.value; draw(); };
+  $('cFilter').onchange = e => { CF = e.target.value; draw(); };
+  $('cPrint').onclick = () => { const l = pick(); if(!l.length){ toast('No cards match this choice', true); return; } printCards(l); };
+  draw(); };
 
 /* ===================== SCHOOL THEME + MOBILE + FEE MATHS LAYER ===================== */
 const DPW = 5, DPM = 20; /* 5 school days per week (Mon-Fri); 1 month = 4 weeks = 20 days */
@@ -1750,7 +1620,9 @@ function markNav(v){ document.body.classList.toggle('cl', !isAdmin());
   bn.innerHTML = BN.map(b => '<a data-k="' + b[0] + '" class="' + (v === b[0] ? 'on' : '') + '"><b>' + b[2] + '</b>' + b[1] + '</a>').join('') + '<a data-k="more" class="' + (BN.some(b => b[0] === v) ? '' : 'on') + '"><b>&#8943;</b>More</a>';
   bn.querySelectorAll('a').forEach(a => a.onclick = () => a.dataset.k === 'more' ? openMore() : setView(a.dataset.k)); }
 const _sv3 = window.setView;
-window.setView = function(v){ if(v === 'reports' && !isAdmin()) v = 'dashboard'; closeSide(); closeModal(); _sv3(v); markNav(v); window.scrollTo(0, 0); };
+window.setView = function(v){ if(v === 'reports' && !isAdmin()) v = 'dashboard'; closeSide(); closeModal(); _sv3(v); markNav(v);
+  if(v === 'payments' || v === 'fees'){ const r = $('viewRoot'); r.insertAdjacentHTML('afterbegin', '<div style="margin-bottom:12px"><button class="btn btn-ghost btn-sm" id="lbBack">&larr; Back to Lunch Program</button></div>'); $('lbBack').onclick = () => setView('lunch'); }
+  window.scrollTo(0, 0); };
 
 /* ---------- phone: turn every table row into a card (labels taken from the column headings) ---------- */
 function cardify(){ document.querySelectorAll('#viewRoot table:not(.rt),#modalRoot table:not(.rt)').forEach(t => {
@@ -1835,15 +1707,16 @@ function buildNav(){ const A = isAdmin(), I = (id, label, icon) => ({id, label, 
   NAV_ITEMS.push(I('dashboard', 'Dashboard', '&#9670;'), I('learners', 'Learners', '&#9787;'));
   if(A) NAV_ITEMS.push(I('progress', 'Academic Year & Progression', '&#8679;'), I('admissions', 'Admissions & Interviews', '&#9998;'), I('finance', 'School Fees', '&#8362;'));
   NAV_ITEMS.push(I('lunch', 'Lunch Program', '&#9749;'));
-  if(!A) NAV_ITEMS.push(I('remedial', 'Remedial', '&#9733;'));
+  if(!A) NAV_ITEMS.push(I('remedial', 'Remedial', '&#9733;'), I('pta', 'PTA Support', '&#8362;'), I('exam', 'Exams', '&#9998;'), I('activity', 'Activity', '&#9917;'));
   NAV_ITEMS.push(I('cards', 'Meal Cards', '&#9635;'));
   if(A) NAV_ITEMS.push(I('reports', 'Reports', '&#9636;'), I('settings', 'Settings', '&#9881;'), I('teachers', 'Teachers', '&#9786;'), I('rates', 'Rates & Terms', '&#9201;'));
-  BN.length = 0; BN.push(['dashboard', 'Home', '&#8962;'], ['learners', 'Learners', '&#9787;'], ['payments', 'Pay', '&#8383;'], ['fees', 'Fees', '&#8362;']); if(!A) BN.push(['remedial', 'Remedial', '&#9733;']); }
+  BN.length = 0; BN.push(['dashboard', 'Home', '&#8962;'], ['learners', 'Learners', '&#9787;'], ['lunch', 'Lunch', '&#9749;']); if(!A) BN.push(['remedial', 'Remedial', '&#9733;'], ['pta', 'PTA', '&#8362;']); }
+Object.assign(VIEW_TITLES, {pta:['PTA Support', 'Grade 7-9 KSh 2,000 · Grade 1-6 KSh 1,500 per term'], exam:['Exams', 'KSh 300 per term for every learner'], activity:['Activity', 'KSh 200 per year for every learner']});
 Object.assign(VIEW_TITLES, {progress:['Academic Year & Progression', 'Preview and confirm bulk progression'], admissions:['Admissions & Interviews', 'Register, import and admit learners'], finance:['School Fees', 'Admission, PTA Support, Exams and Activity: installments, balances and status'], lunch:['Lunch Program', 'Wallets, payments and fees (unchanged)'], remedial:['Remedial', 'Monthly remedial fees for your classes']});
 
 /* ---- Lunch hub: links to the untouched lunch views ---- */
 EXT.lunch = root => { root.innerHTML = '<div class="panel"><div class="panel-head"><h3>Lunch Program</h3><span class="tag gold">KSh ' + rateOn(todayISO()) + '/day</span></div><div class="helptext" style="margin-bottom:12px">Lunch wallets stay completely separate from the school fees.</div><div class="grid cols-3">' +
-  [['payments', 'Record lunch payment', 'Verify a notification and credit a wallet'], ['fees', 'Lunch fees', 'Due, paid, remaining, days covered'], ['corrections', 'Payments & Corrections', 'Verify payments, review corrections']].map(x => '<div class="stat-card" style="cursor:pointer" data-go="' + x[0] + '"><div class="value" style="font-size:18px">' + x[1] + '</div><div class="helptext">' + x[2] + '</div></div>').join('') + '</div></div>';
+  [['payments', 'Record lunch payment', 'Credit a learner\'s lunch wallet'], ['fees', 'Lunch fees', 'Due, paid, remaining, days covered']].map(x => '<div class="stat-card" style="cursor:pointer" data-go="' + x[0] + '"><div class="value" style="font-size:18px">' + x[1] + '</div><div class="helptext">' + x[2] + '</div></div>').join('') + '</div></div>';
   root.querySelectorAll('[data-go]').forEach(e => e.onclick = () => setView(e.dataset.go)); };
 
 /* ---- Academic year & progression (confirmation lives INSIDE the page) ---- */
@@ -2044,6 +1917,7 @@ function openAdmit(a, root){
 let fxTab = 'admission', fxQ = '', fxSt = 'all', fxCl = '', fxSort = 'name', fxLim = 100, fxT = null;
 const FEE_NOTE = {admission:'', pta:'PTA Support: Grade 7 to 9 KSh 2,000 &middot; Grade 1 to 6 KSh 1,500 per term', exam:'Exams: KSh 300 per term for every learner', activity:'Activity: KSh 200 per year for every learner'};
 const termSel = (id, v) => '<select id="' + id + '">' + ['T1', 'T2', 'T3'].map(t => '<option value="' + t + '"' + (t === v ? ' selected' : '') + '>Term ' + t[1] + '</option>').join('') + '</select>';
+EXT.pta = root => { fxTab = 'pta'; EXT.finance(root); }; EXT.exam = root => { fxTab = 'exam'; EXT.finance(root); }; EXT.activity = root => { fxTab = 'activity'; EXT.finance(root); };
 EXT.finance = root => {
   const T = fxTab, per = perOf(T), t = tot(T, per), q = fxQ.toLowerCase(), pct = t.b ? Math.round(t.p / t.b * 100) : 0;
   const base = ALL().map(l => { const x = bal(l.id, T, per); return Object.assign({l, s:stOf(x)}, x); }).filter(x => x.b > 0);
@@ -2051,8 +1925,8 @@ EXT.finance = root => {
   const list = base.filter(x => (fxSt === 'all' || x.s === fxSt) && (!fxCl || x.l.klass === fxCl) && (!q || x.l.name.toLowerCase().includes(q) || String(x.l.adm).includes(q)));
   list.sort(fxSort === 'bal' ? (a, b) => b.r - a.r : (a, b) => String(a.l.name).localeCompare(String(b.l.name)));
   const shown = list.slice(0, fxLim), sc = (k, label, n) => '<div class="stat-card fx-stat' + (fxSt === k ? ' on' : '') + '" data-st="' + k + '"><div class="label">' + label + '</div><div class="value">' + n + '</div>' + chip(k) + '</div>';
-  const periodBar = T === 'admission' ? '' : '<div class="search-row" style="align-items:flex-end"><div class="field" style="margin:0;max-width:120px"><label>Year</label><input type="number" id="fxY" value="' + escapeHtml(yrOf()) + '"></div>' + (T === 'activity' ? '' : '<div class="field" style="margin:0;max-width:140px"><label>Term</label>' + termSel('fxTm', fxTerm || curT()) + '</div>') + '<button class="btn btn-primary btn-sm" id="fxBill">Bill all learners</button></div><div class="helptext" style="margin:8px 0 12px">' + FEE_NOTE[T] + '. Showing <b>' + escapeHtml(perLab(T, per)) + '</b>. Run &ldquo;Bill all learners&rdquo; once for each period (and again after admitting new learners: anyone already billed is skipped).</div>';
-  root.innerHTML = '<div class="tabs">' + Object.keys(ACC).map(k => '<button data-t="' + k + '" class="' + (T === k ? 'active' : '') + '">' + ACC[k] + '</button>').join('') + '</div>' + periodBar +
+  const periodBar = T === 'admission' ? '' : '<div class="search-row" style="align-items:flex-end"><div class="field" style="margin:0;max-width:120px"><label>Year</label><input type="number" id="fxY" value="' + escapeHtml(yrOf()) + '"></div>' + (T === 'activity' ? '' : '<div class="field" style="margin:0;max-width:140px"><label>Term</label>' + termSel('fxTm', fxTerm || curT()) + '</div>') + '' + (isAdmin() ? '<button class="btn btn-primary btn-sm" id="fxBill">Bill all learners</button>' : '') + '</div><div class="helptext" style="margin:8px 0 12px">' + FEE_NOTE[T] + '. Showing <b>' + escapeHtml(perLab(T, per)) + '</b>.' + (isAdmin() ? ' Run &ldquo;Bill all learners&rdquo; once for each period (and again after admitting new learners: anyone already billed is skipped).' : ' Billing is done by the admin; you record the payments.') + '</div>';
+  root.innerHTML = (isAdmin() ? '<div class="tabs">' + Object.keys(ACC).map(k => '<button data-t="' + k + '" class="' + (T === k ? 'active' : '') + '">' + ACC[k] + '</button>').join('') + '</div>' : '') + periodBar +
     '<div class="grid cols-3" style="margin-bottom:12px"><div class="stat-card"><div class="label">Billed</div><div class="value">' + fmtMoney(t.b) + '</div></div><div class="stat-card"><div class="label">Collected &middot; ' + pct + '%</div><div class="value">' + fmtMoney(t.p) + '</div><div class="fx-mini"><i class="' + (pct >= 100 ? 'g' : pct > 0 ? 'y' : 'r') + '" style="width:' + pct + '%"></i></div></div><div class="stat-card"><div class="label">Outstanding</div><div class="value">' + fmtMoney(t.r) + '</div></div></div>' +
     '<div class="grid cols-3" style="margin-bottom:16px">' + sc('Paid', 'Fully paid', t.paid) + sc('Partial', 'Partly paid (installments)', t.part) + sc('Not paid', 'Not paid', t.none) + '</div>' +
     '<div class="panel"><div class="panel-head"><h3>' + ACC[T] + ' accounts' + (per ? ' &middot; ' + escapeHtml(perLab(T, per)) : '') + '</h3></div>' +
@@ -2060,7 +1934,7 @@ EXT.finance = root => {
     '<div class="search-row"><input type="search" class="grow" id="fxQ" placeholder="Search learner or admission no." value="' + escapeHtml(fxQ) + '"><select id="fxC"><option value="">All classes</option>' + classes.map(c => '<option' + (c === fxCl ? ' selected' : '') + '>' + escapeHtml(c) + '</option>').join('') + '</select><select id="fxS"><option value="name"' + (fxSort === 'name' ? ' selected' : '') + '>Sort: name</option><option value="bal"' + (fxSort === 'bal' ? ' selected' : '') + '>Sort: highest balance</option></select></div>' +
     tbl(['Learner', 'Class', 'Billed', 'Paid', 'Balance', 'Status', ''], shown.map(x => [escapeHtml(x.l.name) + '<div class="helptext">Adm ' + escapeHtml(x.l.adm) + '</div>', escapeHtml(x.l.klass || ''), fmtMoney(x.b), fmtMoney(x.p) + '<div class="helptext">' + x.n + ' payment' + (x.n === 1 ? '' : 's') + (x.last ? ' &middot; last ' + x.last : '') + '</div>', '<b>' + fmtMoney(x.r) + '</b>', chip(x.s) + mini(x),
       (x.r > 0 ? '<button class="btn btn-primary btn-sm" data-pay="' + x.l.id + '">Update payment</button> ' : '') + '<button class="btn btn-ghost btn-sm" data-hist="' + x.l.id + '">History</button>'])) +
-    (list.length ? '' : '<div class="helptext" style="padding:14px">' + (base.length ? 'No learners match this filter.' : (T === 'admission' ? 'No admission fees billed yet.' : 'Nobody is billed for this period yet. Press &ldquo;Bill all learners&rdquo; above.')) + '</div>') +
+    (list.length ? '' : '<div class="helptext" style="padding:14px">' + (base.length ? 'No learners match this filter.' : (T === 'admission' ? 'No admission fees billed yet.' : (isAdmin() ? 'Nobody is billed for this period yet. Press &ldquo;Bill all learners&rdquo; above.' : 'The admin has not billed this period yet.'))) + '</div>') +
     (list.length > shown.length ? '<div style="text-align:center;margin-top:12px"><button class="btn btn-ghost btn-sm" id="fxMore">Show more (' + (list.length - shown.length) + ' left)</button></div>' : '') + '</div>';
   root.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { fxTab = b.dataset.t; fxSt = 'all'; fxCl = ''; fxLim = 100; EXT.finance(root); });
   root.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { fxSt = fxSt === b.dataset.st ? 'all' : b.dataset.st; fxLim = 100; EXT.finance(root); });
@@ -2232,8 +2106,14 @@ const _rd2 = window.renderDashboard;
 window.renderDashboard = function(root){
   _rd2(root); const g = root.querySelector('.grid.cols-4'); if(!g) return;
   if(!isAdmin()){
-    const m = todayISO().slice(0, 7), Z = rmSum(rmRows(m)); if(!Z.b) return;
-    g.insertAdjacentHTML('afterend', '<div class="grid cols-3" style="margin-bottom:18px" id="rmNut">' + nutCard('Remedial', mLab(m), Z, 'remedial') + '</div>');
+    const m = todayISO().slice(0, 7), Z = rmSum(rmRows(m)), Ln = lunchTot(), lt = currentTerm(), TT = ['pta', 'exam', 'activity'].map(a => tot(a, perOf(a)));
+    g.insertAdjacentHTML('afterend', '<div class="grid cols-3" style="margin-bottom:18px">' + nutCard('Lunch Program', lt ? lt.name + ' ' + lt.year : 'no term set', Ln, 'lunch') + nutCard('Remedial', mLab(m), Z, 'remedial') + nutCard('PTA Support', perLab('pta', perOf('pta')), TT[0], 'pta') + nutCard('Exams', perLab('exam', perOf('exam')), TT[1], 'exam') + nutCard('Activity', perLab('activity', perOf('activity')), TT[2], 'activity') + '</div>');
+    const inM = d => String(d || '').slice(0, 7) === m, cat = {'Lunch Program':0, 'Remedial':0, 'PTA Support':0, 'Exams':0, 'Activity':0};
+    D.payments.forEach(p => { if(p.status !== 'Rejected' && inM(p.date)) cat['Lunch Program'] += Number(p.amount); });
+    (D.rem || []).forEach(p => { if(p.status !== 'Voided' && inM(p.date)) cat['Remedial'] += Number(p.amount); });
+    FX.f.forEach(p => { if(p.status !== 'Voided' && inM(p.date) && cat[ACC[p.account]] !== undefined) cat[ACC[p.account]] += Number(p.amount); });
+    const rows = Object.entries(cat).sort((a, b) => b[1] - a[1]), mx = Math.max(1, rows[0][1]), pn = [].slice.call(root.querySelectorAll('.panel')).find(x => /Top classes this month/.test(x.textContent));
+    if(pn) pn.innerHTML = '<div class="panel-head"><h3>Top categories this month</h3><span class="tag gold">By collection</span></div>' + rows.map(r => '<div class="kv"><span class="k">' + r[0] + '</span><span class="v">' + fmtMoney(r[1]) + '</span></div><div class="fx-mini" style="margin:0 0 8px"><i class="' + (r[1] ? 'g' : 'r') + '" style="width:' + Math.round(r[1] / mx * 100) + '%"></i></div>').join('');
   } else {
     const lt = currentTerm(), accs = ['admission', 'pta', 'exam', 'activity'], T = accs.map(a => tot(a, perOf(a))), Ln = lunchTot(), all = T.concat([Ln]), O = all.reduce((z, t) => { Object.keys(z).forEach(k => z[k] += t[k]); return z; }, {b:0, p:0, r:0, paid:0, part:0, none:0});
     const pend = FX.a.filter(x => x.result === 'Passed' && x.status !== 'Admitted').length;
