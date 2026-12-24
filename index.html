@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#0B2B5B">
-<title>Embakasi Garrison Comprehensive School Management System</title>
+<title>Embakasi Garrison Comprehensive Management System — Admin</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&family=Libre+Franklin:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="preconnect" href="https://script.google.com">
@@ -219,7 +219,7 @@ tbody tr:hover{ background:#FAF6EA; }
   <div class="login-box">
     <div class="login-logo"><img src="logo.jpeg" alt="Embakasi Logo" onerror="this.parentNode.textContent='EGS'"></div>
     <h2>EMBAKASI</h2>
-    <p>Garrison Comprehensive School · Management System</p>
+    <p>Garrison Comp Schl · Mngt System</p>
     <div class="login-error" id="loginError">Incorrect username or password.</div>
     <div class="login-field"><label>Username</label><input type="text" id="loginUser" placeholder="Enter username" autocomplete="username"></div>
     <div class="login-field"><label>Password</label><input type="password" id="loginPass" placeholder="Enter password" autocomplete="current-password"></div>
@@ -234,7 +234,7 @@ tbody tr:hover{ background:#FAF6EA; }
     <div class="brand">
       <div class="stamp">EG</div>
       <h1>Embakasi Garrison Management System</h1>
-      <p>Meal Wallet Ledger</p>
+      <p>Admin</p>
     </div>
     <nav class="navlist" id="nav"></nav>
     <div class="sidebar-foot" id="sidebarFoot">View learners · shared ledger</div>
@@ -1244,7 +1244,7 @@ async function enter(fromCache){
 /* ---------- login UI ---------- */
 document.addEventListener('DOMContentLoaded', () => {
   const box = document.querySelector('.login-box'), logo = box.querySelector('.login-logo').outerHTML;
-  box.innerHTML = logo + '<h2>EMBAKASI</h2><p>Garrison Comprehensive School · Management System</p>' +
+  box.innerHTML = logo + '<h2>EMBAKASI</h2><p>Garrison Comprehensive School · Meal Management System</p>' +
     '<div class="tabs" style="justify-content:center"><button id="tbT" class="active" style="color:#fff">Teacher</button><button id="tbA" style="color:#9fb8af">Admin</button></div>' +
     '<div class="login-error" id="lErr"></div>' +
     '<div id="pT"><div class="login-field"><label>Registered phone number</label><input type="tel" id="lPh" placeholder="07XXXXXXXX" autocomplete="username"></div>' +
@@ -1705,7 +1705,7 @@ const tick = c => '<span class="fx-pop"><svg viewBox="0 0 52 52" width="64" heig
 /* ---- navigation ---- */
 function buildNav(){ const A = isAdmin(), I = (id, label, icon) => ({id, label, icon}); NAV_ITEMS.length = 0;
   NAV_ITEMS.push(I('dashboard', 'Dashboard', '&#9670;'), I('learners', 'Learners', '&#9787;'));
-  if(A) NAV_ITEMS.push(I('progress', 'Academic Year & Progression', '&#8679;'), I('admissions', 'Admissions & Interviews', '&#9998;'), I('finance', 'School Fees', '&#8362;'));
+  if(A) NAV_ITEMS.push(I('progress', 'Academic Year & Progression', '&#8679;'), I('admissions', 'Admissions & Interviews', '&#9998;'), I('finance', 'School Fees', '&#8362;'), I('bank', 'Bank Payments', '&#9993;'));
   NAV_ITEMS.push(I('lunch', 'Lunch Program', '&#9749;'));
   if(!A) NAV_ITEMS.push(I('remedial', 'Remedial', '&#9733;'), I('pta', 'PTA Support', '&#8362;'), I('exam', 'Exams', '&#9998;'), I('activity', 'Activity', '&#9917;'));
   NAV_ITEMS.push(I('cards', 'Meal Cards', '&#9635;'));
@@ -2206,6 +2206,77 @@ window.renderReports = function(root){
   const sw = '<div class="tabs"><button data-m="lunch" class="' + (repMode === 'lunch' ? 'active' : '') + '">Lunch reports</button><button data-m="fin" class="' + (repMode === 'fin' ? 'active' : '') + '">School fees, Admissions &amp; Progression</button></div>';
   if(repMode === 'lunch'){ _rr(root); root.insertAdjacentHTML('afterbegin', sw); } else { root.innerHTML = sw + '<div id="frB"></div>'; drawFinRep(); }
   root.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { repMode = b.dataset.m; window.renderReports(root); }); };
+
+/* ---- Bank Payments: verify forwarded bank SMS (admin only) ---- */
+VIEW_TITLES.bank = ['Bank Payments', 'Check each payment in your bank, then approve it'];
+EXT.bank = root => {
+  if(!isAdmin()) return;
+  const esc = escapeHtml, label = l => l.adm + ' - ' + l.name + ' (' + l.klass + ')';
+  const names = {lunch:'Lunch', admission:'Admission', pta:'PTA Support', exam:'Exams', activity:'Activity'};
+  const byLabel = new Map(STATE.learners.map(l => [label(l), l.id]));
+  const owing = id => {
+    const sum = list => list.reduce((o, x) => { if(x.learner_id === id && x.status !== 'Voided' && names[x.account]) { const k = x.account + '|' + (x.period || ''); o[k] = (o[k] || 0) + Number(x.amount); } return o; }, {});
+    const b = sum(FX.b), p = sum(FX.f);
+    return [['lunch|', 'Lunch wallet']].concat(Object.keys(b).filter(k => k.indexOf('pta|') === 0 && b[k] > (p[k] || 0)).map(k => [k, (names[k.split('|')[0]] + ' ' + k.split('|')[1]).trim() + ' (owes ' + fmtMoney(b[k] - (p[k] || 0)) + ')']));
+  };
+  const sentence = x => {
+    const t = String(x.message).replace(/^\s*(key|message|text)=/i, '').replace(/&time=[\s\S]*$/i, '').replace(/^\s*From\s*:\s*/i, '');
+    const f = t.match(/^\s*(\+?\d{6,}|[A-Za-z][\w -]{1,20}?)\s*\(([^)]{1,30})\)/);
+    const sender = f ? f[2] + ' (' + f[1] + ')' : (x.sender || 'your bank');
+    const am = t.match(/\badm(?:ission)?(?:\s*(?:no|number))?[\s.:#-]*([A-Z0-9\/-]*\d[A-Z0-9\/-]*)/i);
+    const adm = x.adm || (am ? am[1].toUpperCase() : '');
+    const l = x.learner_id && findLearner(x.learner_id);
+    return '<b>' + esc(sender) + '</b> reports <b>' + fmtMoney(x.amount) + '</b> received for admission number <b>' + esc(adm || 'not given') + '</b>' + (l ? ' (' + esc(l.name + ', ' + l.klass) + ')' : '') + '.';
+  };
+  const row = x => {
+    const l = (x.learner_id && findLearner(x.learner_id)) || {};
+    return '<tr><td>' + [l.adm || x.adm || '-', l.name || '-', l.klass || '-', x.received_at, x.code || '-', fmtMoney(x.amount), x.status, x.note || ''].map(esc).join('</td><td>') + '</td></tr>';
+  };
+  const load = guard(async () => {
+    root.innerHTML = '<div class="panel">Loading payments...</div>';
+    const r = await api('bankList');
+    if(STATE.view !== 'bank') return;
+    root.innerHTML = '<datalist id="bkList">' + Array.from(byLabel.keys()).map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>' +
+      '<button class="btn btn-ghost btn-sm" id="bkRefresh">Refresh</button>' +
+      (r.pending.length ? r.pending.map(x => '<div class="panel" data-id="' + x.id + '" style="margin-top:12px"><div class="panel-head"><h3>' + fmtMoney(x.amount) + '</h3><span class="tag gold">' + esc(x.code || 'No code') + '</span></div>' +
+        '<div class="helptext">' + esc(x.received_at) + '</div><p style="overflow-wrap:anywhere">' + sentence(x) + '</p>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:8px"><input list="bkList" class="bkL" placeholder="Unmatched: type name or adm no" style="flex:2 1 220px"><div class="bkS" style="flex:1 1 100%"></div><button class="btn btn-ghost btn-sm bkAdd">Split: add item</button><button class="btn btn-sm bkOk" style="background:var(--leaf);color:#fff">Approve</button><button class="btn btn-ghost btn-sm bkNo">Reject</button></div></div>').join('')
+        : '<div class="panel" style="margin-top:12px">No payments waiting. New bank messages appear here.</div>') +
+      '<div class="panel" style="margin-top:16px"><div class="panel-head"><h3>Handled</h3></div><div style="overflow-x:auto"><table style="font-size:11.5px;white-space:nowrap;width:100%"><tr><th>Adm no</th><th>Name</th><th>Grade</th><th>Date and time</th><th>Code</th><th>Amount</th><th>Status</th><th>Note</th></tr>' +
+      r.done.map(row).join('') + '</table></div></div>';
+    document.getElementById('bkRefresh').onclick = load;
+    root.querySelectorAll('[data-id]').forEach(card => {
+      const x = r.pending.find(p => p.id === card.dataset.id), inp = card.querySelector('.bkL'), box = card.querySelector('.bkS'), ok = card.querySelector('.bkOk');
+      const addLine = amount => {
+        const id = byLabel.get(inp.value), line = document.createElement('div');
+        line.className = 'bkLine'; line.style.cssText = 'display:flex;gap:8px;margin-bottom:8px';
+        line.innerHTML = '<select style="flex:1;min-width:0">' + (id ? owing(id).map(o => '<option value="' + o[0] + '">' + esc(o[1]) + '</option>').join('') : '<option value="">Choose a learner first</option>') + '</select><input type="number" min="1" style="width:110px" value="' + amount + '"><button class="btn btn-ghost btn-sm">Remove</button>';
+        line.querySelector('button').onclick = () => { if(box.children.length > 1) line.remove(); };
+        box.appendChild(line);
+      };
+      const fill = () => { box.innerHTML = ''; addLine(x.amount); };
+      card.querySelector('.bkAdd').onclick = () => {
+        const used = Array.from(box.querySelectorAll('input')).reduce((t, i) => t + Number(i.value), 0);
+        addLine(Math.max(x.amount - used, 0) || '');
+      };
+      const l = STATE.learners.find(z => z.id === x.learner_id); if(l) inp.value = label(l);
+      inp.oninput = fill; fill();
+      ok.onclick = guard(async () => {
+        const id = byLabel.get(inp.value); if(!id) throw new Error('Choose a learner from the list');
+        if(!confirm('Have you seen ' + fmtMoney(x.amount) + ' in the bank? Approve it for ' + inp.value + '?')) return;
+        const parts = Array.from(box.children).map(d => { const a = d.querySelector('select').value.split('|'); return {account:a[0], period:a[1], amount:Number(d.querySelector('input').value)}; }); ok.disabled = true;
+        try { await api('bankApprove', {id:x.id, learner_id:id, parts}); } finally { ok.disabled = false; }
+        openModal('<div class="fx-center">' + tick('#2e7d4f') + '<h3 style="margin-top:8px">Payment approved</h3><p><b>' + fmtMoney(x.amount) + '</b> recorded for <b>' + esc(inp.value) + '</b></p><div class="modal-actions" style="justify-content:center"><button class="btn btn-ghost" id="bkDone">Done</button></div></div>', () => { document.getElementById('bkDone').onclick = closeModal; });
+        await sync(true); load();
+      });
+      card.querySelector('.bkNo').onclick = guard(async () => {
+        const why = prompt('Why are you rejecting this message?'); if(!why) return;
+        await api('bankReject', {id:x.id, reason:why}); toast('Payment rejected'); load();
+      });
+    });
+  });
+  load();
+};
 })();
 
 </script>
