@@ -28,15 +28,21 @@ button{padding:11px 16px;border:0;border-radius:11px;background:var(--maize);col
 nav{position:fixed;left:0;right:0;bottom:0;background:var(--navy);display:flex;padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:5}
 nav button{flex:1;background:none;color:#CFE0F7;font-size:11px;padding:6px 0}nav button span{display:block;font-size:20px}nav button.on{background:var(--maize);color:var(--navy)}
 body.in #inst{display:none}.kid{cursor:pointer}.kid.sel{border:2px solid var(--maize)}a.btn{display:inline-block;padding:9px 14px;border-radius:11px;background:var(--maize);color:var(--navy);font-weight:700;text-decoration:none}nav sup{background:var(--rust);color:#fff;border-radius:9px;padding:1px 6px;font-size:10px}
+#pop{position:fixed;inset:0;z-index:20;background:#071D4099;display:flex;align-items:center;justify-content:center;padding:24px}#pop[hidden]{display:none}
+#pop div{background:#fff;border-radius:22px;padding:26px 22px;width:100%;max-width:320px;text-align:center;animation:zoom .35s cubic-bezier(.2,.9,.3,1.4)}#pop p{font-weight:600;color:var(--ink)}
+#pop svg{width:76px;height:76px;fill:none;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;stroke:#2E7D4F}#pop.bad svg{stroke:var(--rust)}#pop svg *{stroke-dasharray:160;stroke-dashoffset:160;animation:ink .6s ease forwards}#pop svg path{animation-delay:.35s}
+@keyframes zoom{from{opacity:0;transform:scale(.7)}}@keyframes ink{to{stroke-dashoffset:0}}
 </style></head><body>
 <header class="hero"><i class="bubble" style="left:8%"></i><i class="bubble" style="left:78%;animation-delay:3s"></i><i class="bubble" style="left:55%;animation-delay:6s"></i>
 <img class="logo" src="logo.jpeg" alt="School logo"><h1>EMBAKASI</h1><p>Garrison Comprehensive School · Parents Portal</p></header><div class="stripe"></div>
+<div id="pop" role="alertdialog" hidden><div><svg viewBox="0 0 52 52"></svg><p id="popMsg"></p><button id="popOk">OK</button></div></div>
 <main><div id="app"></div><div class="c" id="inst" hidden><h3>Install the app</h3><p id="how">Add the portal to your phone’s home screen.</p><button class="wide" id="ib">📲 Install app</button></div></main>
 <script>
 const API='https://script.google.com/macros/s/AKfycbxiUs2EGw4w__XZfJZoMPjwe5ohBXMy6u2faYgfsOEUU9gKfmbXWudab2ffb6N4u98O/exec';let token=sessionStorage.getItem('pt'),data,cur=0,tab='home';
 const $=id=>document.getElementById(id),esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 async function api(action,q){const r=await(await fetch(API,{method:'POST',body:JSON.stringify(Object.assign({action,token},q))})).json();if(!r.ok){if(/Session expired/.test(r.error))out();throw new Error(r.error)}return r.data}
-const run=f=>async()=>{try{await f()}catch(e){alert(e.message)}};
+function show(msg,bad){$('pop').className=bad?'bad':'';document.querySelector('#pop svg').innerHTML='<circle cx="26" cy="26" r="23"/><path d="'+(bad?'M18 18l16 16M34 18L18 34':'M15 27l8 8 15-17')+'"/>';$('popMsg').textContent=msg;$('pop').hidden=false;$('popOk').onclick=()=>$('pop').hidden=true}
+const run=f=>async()=>{try{await f()}catch(e){show(/fetch|network|JSON/i.test(e.message)?'Could not connect. Check your internet and try again.':e.message,true)}};
 function out(){token=null;sessionStorage.removeItem('pt');login()}
 function login(){document.body.classList.remove('in');$('app').innerHTML='<div class="c first"><h2>Welcome, parent</h2><label>Phone number</label><input id="ph" type="tel" placeholder="07XXXXXXXX" autocomplete="username"><label>Child’s admission number</label><input id="ad" type="password" placeholder="Admission number" autocomplete="current-password"><button class="ghost" id="eye" style="margin-top:8px">👁 Show</button><button class="wide" id="go">LOG IN</button></div>';
 $('eye').onclick=()=>{$('ad').type=$('ad').type==='password'?'text':'password'};
@@ -80,8 +86,8 @@ document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.
 document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=run(async()=>{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied ✓'}));
 if($('kid'))$('kid').onchange=e=>{cur=+e.target.value;draw()};
 document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>receipt(k,k.receipts[+b.dataset.i]));
-if($('qs'))$('qs').onclick=run(async()=>{await api('parentQuery',{learner_id:k.id,message:$('qm').value.trim()?'['+$('qt').value+'] '+$('qm').value.trim():''});alert('Sent to the school');await load()});
-if($('cs'))$('cs').onclick=run(async()=>{if($('nm').value.trim())await api('parentName',{name:$('nm').value});await api('parentContact',{alt:$('al').value,email:$('em').value});alert('Saved');await load()});
+if($('qs'))$('qs').onclick=run(async()=>{await api('parentQuery',{learner_id:k.id,message:$('qm').value.trim()?'['+$('qt').value+'] '+$('qm').value.trim():''});await load();show('Sent to the school')});
+if($('cs'))$('cs').onclick=run(async()=>{if($('nm').value.trim())await api('parentName',{name:$('nm').value});await api('parentContact',{alt:$('al').value,email:$('em').value});await load();show('Your details have been saved')});
 if($('lo'))$('lo').onclick=out}
 token?run(load)():login();
 let ask;const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
