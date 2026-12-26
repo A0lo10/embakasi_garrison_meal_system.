@@ -1,0 +1,92 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Embakasi Parents Portal</title><meta name="theme-color" content="#0B2B5B">
+<meta property="og:title" content="Embakasi Parents Portal"><meta property="og:description" content="Fee status, receipts and school news">
+<link rel="manifest" href="./parent.webmanifest"><link rel="icon" href="./icons/icon-192.png"><link rel="apple-touch-icon" href="./icons/apple-touch-icon-180.png">
+<meta name="apple-mobile-web-app-title" content="EGS Parents">
+<link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@600;700&family=Libre+Franklin:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#0B2B5B;--navy:#071D40;--paper:#F2F6FC;--maize:#F2A71B;--leaf:#1F6FC0;--rust:#D7262E;--muted:#5F6B7D;--line:#DCE4F0;--shadow:0 1px 2px rgba(11,43,91,.07),0 8px 24px rgba(11,43,91,.09)}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:#14181F;font:15px/1.5 'Libre Franklin',system-ui,sans-serif}
+h1,h2,h3{font-family:'Zilla Slab',Georgia,serif;color:var(--ink);margin:0 0 8px}
+.hero{position:relative;overflow:hidden;background:linear-gradient(150deg,#071D40 10%,#1F6FC0 125%);color:#fff;text-align:center;padding:calc(26px + env(safe-area-inset-top)) 20px 62px}
+.hero h1{color:#fff;font-size:23px;margin:10px 0 0}.hero p{margin:0;color:#CFE0F7;font-size:13px}
+.logo{width:88px;height:88px;border-radius:22px;background:#fff;object-fit:contain;animation:bob 4s ease-in-out infinite;box-shadow:0 14px 26px #0006}
+.stripe{height:5px;background:linear-gradient(90deg,#D7262E 0 25%,#F2A71B 25% 50%,#1F6FC0 50% 75%,#14181F 75%)}
+.bubble{position:absolute;bottom:-60px;width:40px;height:40px;border-radius:50%;background:#ffffff22;border:1px solid #fff4;animation:up 9s linear infinite}
+@keyframes bob{50%{transform:translateY(-8px)}}@keyframes up{to{transform:translateY(-360px);opacity:0}}@keyframes pop{from{opacity:0;transform:translateY(16px)}}
+main{max-width:620px;margin:auto;padding:0 14px calc(100px + env(safe-area-inset-bottom))}
+.c{background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px;margin-top:14px;box-shadow:var(--shadow);animation:pop .45s ease both}
+.first{margin-top:-38px;position:relative}
+label{display:block;font-weight:600;font-size:13px;color:var(--ink);margin-top:10px}
+input,textarea,select{width:100%;padding:13px;margin-top:5px;border:1px solid var(--line);border-radius:11px;background:var(--paper);font:inherit;font-size:16px}
+button{padding:11px 16px;border:0;border-radius:11px;background:var(--maize);color:var(--navy);font:700 14px 'Libre Franklin',sans-serif;cursor:pointer}button:disabled{opacity:.6}
+.wide{width:100%;margin-top:16px;padding:14px}.ghost{background:#fff;border:1px solid var(--line);color:var(--ink)}
+.r{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}.r:last-child{border:0}
+.t{padding:4px 14px;border-radius:20px;font-size:12px;font-weight:700;white-space:nowrap}.Paid{background:#D9F0DE;color:#1D6B33}.Partial{background:#FDEFC9;color:#8A6000}.Due{background:#FBE1E2;color:#B3182A}.None{background:#EDF0F5;color:#5F6B7D}
+.who{display:flex;gap:14px;align-items:center}.av{width:58px;height:58px;flex:none;border-radius:18px;background:var(--ink);color:var(--maize);display:flex;align-items:center;justify-content:center;font:700 24px 'Zilla Slab',serif}
+.acct{background:var(--paper);border:1px dashed var(--leaf);border-radius:13px;padding:12px;margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:8px}.acct b{display:block;font-size:17px;color:var(--navy);word-break:break-all}.acct small{color:var(--muted)}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--navy);display:flex;padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:5}
+nav button{flex:1;background:none;color:#CFE0F7;font-size:11px;padding:6px 0}nav button span{display:block;font-size:20px}nav button.on{background:var(--maize);color:var(--navy)}
+body.in #inst{display:none}.kid{cursor:pointer}.kid.sel{border:2px solid var(--maize)}a.btn{display:inline-block;padding:9px 14px;border-radius:11px;background:var(--maize);color:var(--navy);font-weight:700;text-decoration:none}nav sup{background:var(--rust);color:#fff;border-radius:9px;padding:1px 6px;font-size:10px}
+</style></head><body>
+<header class="hero"><i class="bubble" style="left:8%"></i><i class="bubble" style="left:78%;animation-delay:3s"></i><i class="bubble" style="left:55%;animation-delay:6s"></i>
+<img class="logo" src="logo.jpeg" alt="School logo"><h1>EMBAKASI</h1><p>Garrison Comprehensive School · Parents Portal</p></header><div class="stripe"></div>
+<main><div id="app"></div><div class="c" id="inst" hidden><h3>Install the app</h3><p id="how">Add the portal to your phone’s home screen.</p><button class="wide" id="ib">📲 Install app</button></div></main>
+<script>
+const API='https://script.google.com/macros/s/AKfycbxiUs2EGw4w__XZfJZoMPjwe5ohBXMy6u2faYgfsOEUU9gKfmbXWudab2ffb6N4u98O/exec';let token=sessionStorage.getItem('pt'),data,cur=0,tab='home';
+const $=id=>document.getElementById(id),esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+async function api(action,q){const r=await(await fetch(API,{method:'POST',body:JSON.stringify(Object.assign({action,token},q))})).json();if(!r.ok){if(/Session expired/.test(r.error))out();throw new Error(r.error)}return r.data}
+const run=f=>async()=>{try{await f()}catch(e){alert(e.message)}};
+function out(){token=null;sessionStorage.removeItem('pt');login()}
+function login(){document.body.classList.remove('in');$('app').innerHTML='<div class="c first"><h2>Welcome, parent</h2><label>Phone number</label><input id="ph" type="tel" placeholder="07XXXXXXXX" autocomplete="username"><label>Child’s admission number</label><input id="ad" type="password" placeholder="Admission number" autocomplete="current-password"><button class="ghost" id="eye" style="margin-top:8px">👁 Show</button><button class="wide" id="go">LOG IN</button></div>';
+$('eye').onclick=()=>{$('ad').type=$('ad').type==='password'?'text':'password'};
+$('go').onclick=run(async()=>{$('go').disabled=true;$('go').textContent='Signing in…';try{token=(await api('parentLogin',{phone:$('ph').value,adm:$('ad').value})).token;sessionStorage.setItem('pt',token);await load()}finally{if($('go')){$('go').disabled=false;$('go').textContent='LOG IN'}}})}
+async function load(){$('app').innerHTML='Loading…';data=await api('parentData');draw()}
+function receipt(k,r){const c=document.createElement('canvas');c.width=700;c.height=420;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,700,420);x.fillStyle='#1f4d3a';x.font='bold 30px sans-serif';x.fillText('Payment receipt',40,60);x.font='22px sans-serif';x.fillStyle='#222';
+['Learner: '+k.name,'Admission no: '+k.adm,'Grade: '+k.klass+' '+k.stream,'Payment for: '+r.what,'Reference: '+(r.ref||'-'),'Date: '+r.date,'Status: Payment received'].forEach((t,i)=>x.fillText(t,40,120+i*40,620));
+const a=document.createElement('a');a.href=c.toDataURL();a.download='receipt-'+k.adm+'-'+r.date+'.png';a.click()}
+function draw(){const k=data.kids[cur]||data.kids[0];if(!k){out();return}
+const code=k.adm+k.name.trim().split(/\s+/)[0].toLowerCase()+(k.klass.replace(/grade|class|\s/gi,'')+k.stream.charAt(0).toUpperCase()).replace(/([A-Z])\1$/i,'$1');
+document.body.classList.add('in');const due=k.items.filter(i=>i.status==='Due'||i.status==='Partial');
+const card=(t,b)=>'<div class="c"><h3>'+t+'</h3>'+b+'</div>';
+const acct=(label,v)=>'<div class="acct"><span><small>'+label+'</small><b>'+esc(v)+'</b></span><button data-copy="'+esc(v)+'">Copy</button></div>';
+const row=(a,b)=>'<div class="r"><span>'+a+'</span>'+(b||'')+'</div>';
+const notes=[].concat(
+ data.kids.flatMap(c=>c.receipts.map(r=>({d:r.date,t:'✅ Payment received and verified',b:c.name+' · '+r.what}))),
+ data.news.filter(n=>n.message).map(n=>({d:n.at,t:'📣 '+n.title,b:n.message})),
+ data.queries.filter(x=>x.reply).map(x=>({d:x.at,t:'💬 School replied',b:x.reply}))).sort((a,b)=>a.d<b.d?1:-1).slice(0,40);
+let seen=[];try{seen=JSON.parse(localStorage.getItem('seen')||'[]')}catch(e){}
+const key=n=>n.d+n.t+n.b,unread=notes.filter(n=>!seen.includes(key(n))).length;
+if(tab==='news'){try{localStorage.setItem('seen',JSON.stringify(notes.map(key)))}catch(e){}}
+const docs=kind=>k.docs.filter(x=>x.kind===kind).map(x=>row(esc(x.title),'<a class="btn" target="_blank" rel="noopener" href="'+esc(x.url)+'">⬇ Open</a>')).join('')||'Nothing posted yet.';
+const tel=p=>String(p).replace(/\D/g,'').slice(-9);
+const pages={
+home:'<div class="c"><h2>Welcome, '+esc(data.parentName||'Parent/Guardian')+'</h2><small>'+esc(new Date().toLocaleString('en-KE',{dateStyle:'full',timeStyle:'short'}))+'</small>'+(data.parentName?'':'<p><small>Add your full name under Me → My contact details.</small></p>')+'</div>'+
+'<h3 style="margin-top:16px">My children</h3>'+data.kids.map((c,i)=>{const n=c.items.filter(x=>x.status==='Due'||x.status==='Partial').length;return '<div class="c kid'+(c===k?' sel':'')+'" data-kid="'+i+'"><div class="who"><div class="av">'+esc(c.name.charAt(0))+'</div><div style="flex:1"><b>'+esc(c.name)+'</b><br><small>Adm '+esc(c.adm)+' · '+esc(c.klass+' '+c.stream)+' · '+esc(c.gender||'')+'</small></div><span class="t '+(n?'Partial':'Paid')+'">'+(n?n+' pending':'Up to date')+'</span></div></div>'}).join('')+
+(due.length?'<div class="c Due"><h3>🔔 Fee reminder: '+esc(k.name)+'</h3>Kindly complete: '+esc(due.map(i=>i.name).join(', '))+'</div>':'')+
+card('Payment status: '+esc(k.name),k.items.map(i=>row(esc(i.name),'<span class="t '+i.status+'">'+(i.status==='None'?'Not billed':i.status)+'</span>')).join(''))+
+card('Class teacher',k.teachers.map(t=>row('<b>'+esc(t.name)+'</b>','<span><a class="btn" href="tel:'+esc(t.phone)+'">📞 Call</a> <a class="btn" target="_blank" href="https://wa.me/254'+tel(t.phone)+'">WhatsApp</a></span>')).join('')||'Not yet assigned.'),
+pay:card('How to pay for '+esc(k.name),acct('Paybill business number','222222')+acct('Lunch account number','23456#'+code)+acct('PTA Support account number','23451#'+code)+'<p>Activity and exam fees are paid in cash to the class teacher.</p>')+
+card('Receipts',k.receipts.map((r,i)=>row('<b>'+esc(r.what)+'</b><br><small>'+esc(r.date)+'</small>','<button data-i="'+i+'">⬇ Download</button>')).join('')||'No receipts yet.'),
+news:card('Notification centre',notes.map(n=>'<div class="r" style="display:block"><b>'+esc(n.t)+'</b><br>'+esc(n.b)+'<br><small>'+esc(n.d)+'</small></div>').join('')||'No messages yet.'),
+school:(data.emergency?'<div class="c Due"><h3>🚨 Emergency contact</h3><b>'+esc(data.emergency)+'</b></div>':card('🚨 Emergency contact','Not yet published.'))+card('Holiday assignments',docs('Holiday assignment'))+card('School policies',docs('Policy'))+card('School documents',docs('Document')),
+me:card('My contact details','<label>Full name</label><input id="nm" value="'+esc(data.parentName)+'"><label>Other phone number</label><input id="al" type="tel" value="'+esc(k.alt)+'"><label>Email</label><input id="em" type="email" value="'+esc(k.email)+'"><button class="wide" id="cs">Save</button>')+
+card('Send to school','<label>About</label><select id="qt"><option value="Question">Payment question</option><option value="Phone change">Change my login phone number</option><option value="Correction">Correct '+esc(k.name)+'’s details</option><option value="Absence">Explain '+esc(k.name)+'’s absence</option></select><textarea id="qm" rows="3" maxlength="470" placeholder="Write the details. For absence, include the dates and reason."></textarea><button class="wide" id="qs">Send</button>'+data.queries.map(x=>'<p>'+esc(x.message)+'<br><small>'+esc(x.reply?'School: '+x.reply:'Sent, waiting for reply')+'</small></p>').join(''))+'<button class="wide ghost" id="lo">Log out</button>'};
+$('app').innerHTML=(data.kids.length>1&&tab!=='home'&&tab!=='news'&&tab!=='school'?'<div class="c"><label style="margin:0">Choose child</label><select id="kid">'+data.kids.map((z,i)=>'<option value="'+i+'"'+(z===k?' selected':'')+'>'+esc(z.name)+'</option>').join('')+'</select></div>':'')+pages[tab]+
+'<nav>'+[['home','🏠','Home'],['pay','💳','Pay'],['news','🔔','Alerts'],['school','🏫','School'],['me','👤','Me']].map(n=>'<button data-tab="'+n[0]+'" class="'+(tab===n[0]?'on':'')+'"><span>'+n[1]+(n[0]==='news'&&unread&&tab!=='news'?'<sup>'+unread+'</sup>':'')+'</span>'+n[2]+'</button>').join('')+'</nav>';
+document.querySelectorAll('[data-kid]').forEach(b=>b.onclick=()=>{cur=+b.dataset.kid;draw()});
+const f=$('app').firstElementChild;if(f.classList.contains('c'))f.classList.add('first');
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;draw();scrollTo(0,0)});
+document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=run(async()=>{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied ✓'}));
+if($('kid'))$('kid').onchange=e=>{cur=+e.target.value;draw()};
+document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>receipt(k,k.receipts[+b.dataset.i]));
+if($('qs'))$('qs').onclick=run(async()=>{await api('parentQuery',{learner_id:k.id,message:$('qm').value.trim()?'['+$('qt').value+'] '+$('qm').value.trim():''});alert('Sent to the school');await load()});
+if($('cs'))$('cs').onclick=run(async()=>{if($('nm').value.trim())await api('parentName',{name:$('nm').value});await api('parentContact',{alt:$('al').value,email:$('em').value});alert('Saved');await load()});
+if($('lo'))$('lo').onclick=out}
+token?run(load)():login();
+let ask;const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+$('inst').hidden=!!standalone;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e});
+addEventListener('appinstalled',()=>$('inst').hidden=true);
+$('ib').onclick=async()=>{if(ask){ask.prompt();ask=null;return}$('how').textContent=/iphone|ipad/i.test(navigator.userAgent)?'Open this link in Safari, tap Share, then “Add to Home Screen”.':'Open this link in Chrome (not inside WhatsApp), tap the ⋮ menu, then “Install app” or “Add to Home screen”.'};
+</script></body></html>
