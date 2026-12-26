@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#0B2B5B">
-<title>Embakasi Garrison Comprehensive Management System — Admin</title>
+<title>Embakasi Garrison Comprehensive School Meal Management System — School Meal Ledger</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&family=Libre+Franklin:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="preconnect" href="https://script.google.com">
@@ -219,7 +219,7 @@ tbody tr:hover{ background:#FAF6EA; }
   <div class="login-box">
     <div class="login-logo"><img src="logo.jpeg" alt="Embakasi Logo" onerror="this.parentNode.textContent='EGS'"></div>
     <h2>EMBAKASI</h2>
-    <p>Garrison Comp Schl · Mngt System</p>
+    <p>Garrison Comprehensive School · Meal Management System</p>
     <div class="login-error" id="loginError">Incorrect username or password.</div>
     <div class="login-field"><label>Username</label><input type="text" id="loginUser" placeholder="Enter username" autocomplete="username"></div>
     <div class="login-field"><label>Password</label><input type="password" id="loginPass" placeholder="Enter password" autocomplete="current-password"></div>
@@ -233,8 +233,8 @@ tbody tr:hover{ background:#FAF6EA; }
   <aside class="sidebar">
     <div class="brand">
       <div class="stamp">EG</div>
-      <h1>Embakasi Garrison Management System</h1>
-      <p>Admin</p>
+      <h1>Embakasi Garrison Meal Management System</h1>
+      <p>Meal Wallet Ledger</p>
     </div>
     <nav class="navlist" id="nav"></nav>
     <div class="sidebar-foot" id="sidebarFoot">View learners · shared ledger</div>
@@ -1704,8 +1704,8 @@ const tick = c => '<span class="fx-pop"><svg viewBox="0 0 52 52" width="64" heig
 
 /* ---- navigation ---- */
 function buildNav(){ const A = isAdmin(), I = (id, label, icon) => ({id, label, icon}); NAV_ITEMS.length = 0;
-  NAV_ITEMS.push(I('dashboard', 'Dashboard', '&#9670;'), I('learners', 'Learners', '&#9787;'));
-  if(A) NAV_ITEMS.push(I('progress', 'Academic Year & Progression', '&#8679;'), I('admissions', 'Admissions & Interviews', '&#9998;'), I('finance', 'School Fees', '&#8362;'), I('bank', 'Bank Payments', '&#9993;'));
+  NAV_ITEMS.push(I('dashboard', 'Dashboard', '&#9670;'), I('learners', 'Learners', '&#9787;'), I('phones', 'Parent Phones', '&#9742;'));
+  if(A) NAV_ITEMS.push(I('progress', 'Academic Year & Progression', '&#8679;'), I('admissions', 'Admissions & Interviews', '&#9998;'), I('finance', 'School Fees', '&#8362;'), I('bank', 'Bank Payments', '&#9993;'), I('desk', 'Parents Desk', '&#9788;'));
   NAV_ITEMS.push(I('lunch', 'Lunch Program', '&#9749;'));
   if(!A) NAV_ITEMS.push(I('remedial', 'Remedial', '&#9733;'), I('pta', 'PTA Support', '&#8362;'), I('exam', 'Exams', '&#9998;'), I('activity', 'Activity', '&#9917;'));
   NAV_ITEMS.push(I('cards', 'Meal Cards', '&#9635;'));
@@ -2277,6 +2277,34 @@ EXT.bank = root => {
   });
   load();
 };
+
+/* ---- parent phones (admin and teachers) and parents desk (admin) ---- */
+VIEW_TITLES.phones = ['Parent Phones', 'Learners sharing a number are linked as siblings'];
+VIEW_TITLES.desk = ['Parents Desk', 'Announcements and parent questions'];
+EXT.phones = root => guard(async () => {
+  const r = await api('staffParents'), m = {}; r.parents.forEach(p => m[p.learner_id] = p.phone);
+  if(STATE.view !== 'phones') return;
+  root.innerHTML = '<input id="ppQ" placeholder="Search name, adm no or grade" style="width:100%;margin-bottom:10px">' + STATE.learners.map(l => '<div class="panel ppR" data-id="' + l.id + '" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px;margin-bottom:6px"><span style="flex:1 1 200px">' + escapeHtml(l.adm + ' · ' + l.name + ' · ' + l.klass) + '</span><input type="tel" value="' + escapeHtml(m[l.id] || '') + '" placeholder="Parent phone"><button class="btn btn-sm btn-primary">Save</button></div>').join('');
+  if(r.absences && r.absences.length) root.insertAdjacentHTML('afterbegin', '<div class="panel" style="margin-bottom:10px"><h3>Absence explanations</h3>' + r.absences.map(x => '<p><b>' + escapeHtml((findLearner(x.learner_id) || {}).name || '') + '</b> (' + escapeHtml(x.at) + '): ' + escapeHtml(x.message.replace('[Absence] ', '')) + '</p>').join('') + '</div>');
+  root.querySelector('#ppQ').oninput = e => root.querySelectorAll('.ppR').forEach(d => d.style.display = d.textContent.toLowerCase().includes(e.target.value.toLowerCase()) ? 'flex' : 'none');
+  root.querySelectorAll('.ppR').forEach(d => d.querySelector('button').onclick = guard(async () => { await api('setParentPhone', {learner_id:d.dataset.id, phone:d.querySelector('input').value}); toast('Phone saved'); }));
+})();
+EXT.desk = root => { const load = guard(async () => {
+  if(!isAdmin()) return;
+  const r = await api('staffParents'), e = escapeHtml;
+  if(STATE.view !== 'desk') return;
+  root.innerHTML = '<div class="panel"><h3>New announcement</h3><input id="anT" placeholder="Title" style="width:100%;margin:6px 0"><textarea id="anM" placeholder="Message to all parents" style="width:100%" rows="3"></textarea><button class="btn btn-primary btn-sm" id="anGo">Post</button></div>' +
+    r.news.filter(n => n.message).map(n => '<div class="panel" style="margin-top:8px"><b>' + e(n.title) + '</b><p>' + e(n.message) + '</p><button class="btn btn-ghost btn-sm" data-del="' + n.id + '">Remove</button></div>').join('') +
+    '<h3 style="margin-top:16px">Parent questions</h3>' + (r.queries.map(x => { const l = findLearner(x.learner_id) || {}; return '<div class="panel" style="margin-top:8px"><b>' + e((l.name || '') + ' · ' + (l.klass || '') + ' · ' + x.phone) + '</b><p>' + e(x.message) + '</p>' + (x.reply ? '<p class="helptext">Reply: ' + e(x.reply) + '</p>' : '<input style="width:70%" placeholder="Type reply"> <button class="btn btn-sm btn-primary" data-re="' + x.id + '">Send</button>') + '</div>'; }).join('') || '<p>No questions yet.</p>');
+  root.insertAdjacentHTML('afterbegin', '<div class="panel"><h3>Emergency contact</h3><input id="emC" value="' + e(r.emergency) + '" placeholder="e.g. School office 07XXXXXXXX" style="width:100%;margin:6px 0"><button class="btn btn-primary btn-sm" id="emGo">Save</button></div><div class="panel" style="margin:8px 0"><h3>Policies, documents and holiday assignments</h3><select id="dcK"><option>Policy</option><option>Document</option><option>Holiday assignment</option></select> <input id="dcT" placeholder="Title"> <input id="dcC" placeholder="Grade (blank = all)"> <input id="dcU" placeholder="Google Drive link" style="width:100%;margin:6px 0"><button class="btn btn-primary btn-sm" id="dcGo">Add</button>' + r.docs.map(x => '<p>' + e(x.kind + ': ' + x.title + ' ' + x.klass) + ' <button class="btn btn-ghost btn-sm" data-doc="' + x.id + '">Remove</button></p>').join('') + '</div>');
+  const val = id => root.querySelector(id).value;
+  root.querySelector('#emGo').onclick = guard(async () => { await api('setEmergency', {value:val('#emC')}); toast('Saved'); });
+  root.querySelector('#dcGo').onclick = guard(async () => { await api('addDoc', {kind:val('#dcK'), title:val('#dcT'), klass:val('#dcC'), url:val('#dcU')}); toast('Added'); load(); });
+  root.querySelectorAll('[data-doc]').forEach(b => b.onclick = guard(async () => { await api('removeDoc', {id:b.dataset.doc}); load(); }));
+  root.querySelector('#anGo').onclick = guard(async () => { await api('announce', {title:root.querySelector('#anT').value, message:root.querySelector('#anM').value}); toast('Announcement posted'); load(); });
+  root.querySelectorAll('[data-del]').forEach(b => b.onclick = guard(async () => { await api('unannounce', {id:b.dataset.del}); load(); }));
+  root.querySelectorAll('[data-re]').forEach(b => b.onclick = guard(async () => { await api('replyQuery', {id:b.dataset.re, reply:b.previousElementSibling.value}); toast('Reply sent'); load(); }));
+}); load(); };
 })();
 
 </script>
